@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
 from Rattle.fips203.specs.Fips203 use
-    ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, add_q, bitRev, innerProductNTT_i, poly_Compress,
+    ByteDecode, ByteEncode, concat, NTTInv_j, NTTInv_start, NTT_j, NTT_start, add_q, bitRev, innerProductNTT_i, poly_Compress,
     poly_Decompress, poly_zero, ζ_pow
 from native.List use get_or
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
@@ -178,3 +178,7 @@ abbrev pub rows_done : List PolyElementValue → List PolyElementValue → List 
 rows_done cur old T i = (length cur ≡ length old)
   × ((r : ℕ) → r < i → get_or (polys cur) r [] ≡ get_or T r [])
   × ((r : ℕ) → i ≤ r → get_or (polys cur) r [] ≡ get_or (polys old) r [])
+
+-- What vector_compress_and_encode has written after i polynomials: their encodings, one after another.
+abbrev pub encoded_prefix : ℕ → ℕ → List PolyElementValue → List ℕ
+encoded_prefix d i src = concat (map (λ f. ByteEncode d (compressed d f)) (take i (polys src)))

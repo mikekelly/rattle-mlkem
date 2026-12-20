@@ -914,6 +914,11 @@ pub(crate) fn vector_compress_and_encode(
     requires { (0 < length pv_src.now) × (length pv_src.now ≤ 4) }
     requires { (0 < n_bits_per_coefficient) × (n_bits_per_coefficient ≤ 12) }
     requires { length pb_dst.old ≡ length pv_src.now * (n_bits_per_coefficient * (256 / 8)) }
+    ensures compressed {
+        n_bits_per_coefficient < 12 → pb_dst.new ≡ fips.vec_ByteEncode n_bits_per_coefficient
+            (fips.vec_Compress n_bits_per_coefficient (specs.polys pv_src.now))
+    }
+    ensures uncompressed { n_bits_per_coefficient ≡ 12 → pb_dst.new ≡ fips.vec_ByteEncode 12 (specs.polys pv_src.now) }
 {
     let n_rows = pv_src.len();
 

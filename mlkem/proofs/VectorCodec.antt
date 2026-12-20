@@ -1,0 +1,133 @@
+from RattleGenerated.Prelude use ThisTarget
+mod VectorCodec ⦃this_target : ThisTarget⦄ where
+
+-- vector_compress_and_encode (src/ntt.rt) against the twin's vec_ByteEncode ∘ vec_Compress: the
+-- polynomials' encodings, one after another, each written by poly_element_compress_and_encode.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or, length-map, length-take, take-append, take-length, take-suc, take_of_length-le
+from std.List use append-nil, append_assoc, map, map-append, map-map
+from std.Path use ap, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use ByteEncode, concat, poly_Compress
+from Rattle.mlkem.types use key-PolyElement as PolyElementValue
+from Rattle.mlkem.specs use compressed, encoded_prefix, polys
+from Rattle.mlkem.crate.proofs.Encoding use compressed-lt
+from Rattle.mlkem.crate.proofs.Lemmas use mul_next_le
+from Rattle.mlkem.crate.proofs.Vectors use polys-at
+from Rattle.mlkem.crate.needs use
+    ntt-vector_compress_and_encode-loop-i-preserved-goal,
+    ntt-vector_compress_and_encode-returns-clause-compressed-goal,
+    ntt-vector_compress_and_encode-returns-clause-uncompressed-goal
+
+pub map-ext2 : {A B : Type 0} (f g : A → B) (l : List A) → ((x : A) → f x ≡ g x) → map f l ≡ map g l
+map-ext2 f g [] h = refl
+map-ext2 f g (x ∷ l) h = λ t. h x t ∷ map-ext2 f g l h t
+
+pub concat-append : (xs ys : List (List ℕ)) → concat (xs ++ ys) ≡ concat xs ++ concat ys
+concat-append [] ys = refl
+concat-append (x ∷ xs) ys = ap (λ l. x ++ l) (concat-append xs ys) ∙ sym (append_assoc x (concat xs) (concat ys))
+
+pub concat-snoc : (E : List ℕ → List ℕ) (xs : List (List ℕ)) (i : ℕ) → i < length xs
+  → concat (map E (take (i + 1) xs)) ≡ concat (map E (take i xs)) ++ E (get_or xs i [])
+concat-snoc E xs i lt =
+  let e : i + 1 ≡ suc i = omega in
+  ap (λ n. concat (map E (take n xs))) e
+    ∙ ap (λ l. concat (map E l)) (take-suc xs i [] lt)
+    ∙ ap concat (map-append E (take i xs) [ get_or xs i [] ])
+    ∙ concat-append (map E (take i xs)) [ E (get_or xs i []) ]
+    ∙ ap (λ l. concat (map E (take i xs)) ++ l) (append-nil (E (get_or xs i [])))
+
+-- The bytes before idx + m, after a write of R from idx on.
+pub take-front : (P R : List ℕ) (idx m : ℕ) → idx ≤ length P → take (idx + m) (take idx P ++ R) ≡ take idx P ++ take m R
+take-front P R idx m le =
+  let lt : length (take idx P) ≡ idx = length-take idx P ∙ omega le in
+  take-append (idx + m) (take idx P) R
+    ∙ ap (λ l. l ++ take (idx + m - length (take idx P)) R) (take_of_length-le (take idx P) (omega lt))
+    ∙ ap (λ n. take idx P ++ take n R) (omega lt)
+
+-- One polynomial's bytes, as the callee's contract gives them.
+pub encode-one : (d : ℕ) (f part : List ℕ) → 0 < d → d ≤ 12
+  → (d < 12 → take (32 * d) part ≡ ByteEncode d (poly_Compress d f)) → (d ≡ 12 → take 384 part ≡ ByteEncode 12 f)
+  → take (d * 32) part ≡ ByteEncode d (compressed d f)
+encode-one d f part big small c u =
+  let cases : (d < 12) ⊎ (d ≡ 12) = omega small in
+  elim cases [
+    inl lt ↦ ap (λ n. take n part) (omega) ∙ c lt ∙ ap (ByteEncode d) (sym (compressed-lt d f lt))
+  | inr twelve ↦ subst (λ e. take (e * 32) part ≡ ByteEncode e (compressed e f)) (sym twelve) (u twelve)
+  ]
+
+pub ntt-vector_compress_and_encode-loop-i-preserved {𝓁} : ntt-vector_compress_and_encode-loop-i-preserved-goal {𝓁}
+ntt-vector_compress_and_encode-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let d = known.args.n_bits_per_coefficient in
+  let P = known.loop-i.pb_dst in
+  let src = known.args.pv_src.now in
+  let E : List ℕ → List ℕ = λ f. ByteEncode d (compressed d f) in
+  let idx = known.pb_dst_index.result in
+  let idx_is : idx ≡ i * (d * 32) = known.pb_dst_index.is ∙ omega in
+  let lends = known.index.ensures.value in
+  let new_is : known.borrow-index.new ≡ take idx P ++ known.borrow.new = lends.1 ∙ ap (λ l. take idx P ++ l) known.end-value in
+  let k_lt : i < length src = omega (known.loop-i-test.is, known.len-n_rows.ensures.value) in
+  let rows : i * (d * 32) + d * 32 ≤ length P =
+    omega (mul_next_le i (d * 32) (length src) k_lt, known.requires.unnamed-3, inv.0) in
+  let src_i : get_or (polys src) i [] ≡ known.element-pv_src.value.c = polys-at src i _ known.element-pv_src.is in
+  let one : take (d * 32) known.borrow.new ≡ E (get_or (polys src) i []) =
+    encode-one d known.element-pv_src.value.c known.borrow.new known.requires.unnamed-2.0 known.requires.unnamed-2.1
+      known.poly_element_compress_and_encode.ensures.compressed known.poly_element_compress_and_encode.ensures.uncompressed
+      ∙ ap E (sym src_i) in
+  let lsrc : i < length (polys src) = omega (known.loop-i-test.is, known.len-n_rows.ensures.value, length-map src (λ (q : PolyElementValue). q.c)) in
+  let spread : (i + 1) * (d * 32) ≡ idx + d * 32 = omega idx_is in
+  let bytes : take ((i + 1) * (d * 32)) known.borrow-index.new ≡ encoded_prefix d (i + 1) src =
+    ap (λ n. take n known.borrow-index.new) spread
+      ∙ ap (take (idx + d * 32)) new_is
+      ∙ take-front P known.borrow.new idx (d * 32) (omega (idx_is, rows))
+      ∙ ap (λ l. l ++ take (d * 32) known.borrow.new) (ap (λ n. take n P) idx_is ∙ inv.1)
+      ∙ ap (λ l. encoded_prefix d i src ++ l) one
+      ∙ sym (concat-snoc E (polys src) i lsrc) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
+  rw next (known.borrow-index.length ∙ known.loop-i.pb_dst-keeps_length, bytes)
+
+-- At the end, all of the destination is the encodings of all of the polynomials.
+pub encode-all : (k d : ℕ) (P : List ℕ) (src : List PolyElementValue) → length src ≡ k → length P ≡ k * (d * 32)
+  → take (k * (d * 32)) P ≡ encoded_prefix d k src
+  → P ≡ concat (map (λ f. ByteEncode d (compressed d f)) (polys src))
+encode-all k d P src ls lp done =
+  let lpol : length (polys src) ≡ k = length-map src (λ (q : PolyElementValue). q.c) ∙ ls in
+  sym (take_of_length-le P (omega lp)) ∙ done
+    ∙ ap (λ l. concat (map (λ f. ByteEncode d (compressed d f)) l)) (take_of_length-le (polys src) (omega lpol))
+
+pub ntt-vector_compress_and_encode-returns-clause-compressed {𝓁} :
+  ntt-vector_compress_and_encode-returns-clause-compressed-goal {𝓁}
+ntt-vector_compress_and_encode-returns-clause-compressed known small =
+  let inv = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let src = known.args.pv_src.now in
+  let k = length src in
+  let all_i : known.loop-i.i ≡ k = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
+  let done : take (k * (d * 32)) known.loop-i.pb_dst ≡ encoded_prefix d k src =
+    subst (λ n. take (n * (d * 32)) known.loop-i.pb_dst ≡ encoded_prefix d n src) all_i inv.1 in
+  let all = encode-all k d known.loop-i.pb_dst src refl (omega (inv.0, known.requires.unnamed-3)) done in
+  known.end-pb_dst ∙ all
+    ∙ ap concat (map-ext2 (λ f. ByteEncode d (compressed d f)) (λ f. ByteEncode d (poly_Compress d f)) (polys src)
+        (λ f. ap (ByteEncode d) (compressed-lt d f small)))
+    ∙ ap concat (sym (map-map (ByteEncode d) (poly_Compress d) (polys src)))
+
+pub ntt-vector_compress_and_encode-returns-clause-uncompressed {𝓁} :
+  ntt-vector_compress_and_encode-returns-clause-uncompressed-goal {𝓁}
+ntt-vector_compress_and_encode-returns-clause-uncompressed known twelve =
+  let inv = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let src = known.args.pv_src.now in
+  let k = length src in
+  let all_i : known.loop-i.i ≡ k = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
+  let done : take (k * (d * 32)) known.loop-i.pb_dst ≡ encoded_prefix d k src =
+    subst (λ n. take (n * (d * 32)) known.loop-i.pb_dst ≡ encoded_prefix d n src) all_i inv.1 in
+  let all = encode-all k d known.loop-i.pb_dst src refl (omega (inv.0, known.requires.unnamed-3)) done in
+  known.end-pb_dst ∙ subst (λ e. known.loop-i.pb_dst ≡ concat (map (λ f. ByteEncode e (compressed e f)) (polys src))) twelve all
