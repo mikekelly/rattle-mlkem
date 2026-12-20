@@ -16,7 +16,7 @@ from Rattle.mlkem.specs use
     layer_rest, reduced, reduced_below, same_from, zero_below, zeta_at
 from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q, poly_add, poly_scalar_mul, poly_sub
 from std.List use map
-from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count
+from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count, bits_value
 from RattleGenerated.Prelude use ℕ, ◌/◌
 from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
@@ -144,7 +144,9 @@ ntt-poly_element_decode_and_decompress = record {
     × (now.accumulator < 2 ^ now.n_bits_in_accumulator)
     × (ByteEncode_j now.n_bits_in_accumulator now.accumulator ++ BytesToBits (drop now.cb_src_read now.pb_src.now)
         ≡ drop (now.i * now.args.n_bits_per_coefficient) (BytesToBits now.pb_src.now))
-    × agrees_below now.pe_dst.old.c (decoded now.args.n_bits_per_coefficient now.pb_src.now) now.i;
+    × agrees_below now.pe_dst.old.c (decoded now.args.n_bits_per_coefficient now.pb_src.now) now.i
+    × (now.args.n_bits_per_coefficient ≡ 12 → (j : ℕ) → j < now.i
+        → bits_value 12 0 (drop (j * 12) (BytesToBits now.pb_src.now)) < 3329);
   loop-n_bits_per_coefficient = λ now. (now.n_bits_in_coefficient ≤ now.args.n_bits_per_coefficient)
     × (now.coefficient < 2 ^ now.n_bits_in_coefficient)
     × (now.n_bits_in_accumulator ≤ 32) × ((0 < now.n_bits_in_coefficient) → now.n_bits_in_accumulator < 32)

@@ -12,11 +12,12 @@ from RattleGenerated.Prelude use
 from native.List use drop-drop, drop_left, get_elem?, get_or, get_or-map_of_lt, length-set, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
 from RattleLanguage.Target use address_space
-from Rattle.fips203.specs.Fips203 use ByteDecode, ByteEncode_j, BytesToBits, Decompress, m, poly_Decompress
+from Rattle.fips203.specs.Fips203 use ByteDecode, ByteEncode_j, BytesToBits, Decompress, bits_value, m, poly_Decompress
+from native.Nat use mod-eq_of_lt
 from Rattle.mlkem.specs use agrees_below, decoded
 from Rattle.mlkem.crate.proofs.Lemmas use reduced-set
 from Rattle.mlkem.crate.proofs.Encoding use
-    BEj-length, ByteDecode-length, agrees-all, agrees-set, decode-decompress, decoded-ge, decoded-length, decoded-lt,
+    BEj-length, ByteDecode-length, agrees-all, bits_value-BEj, agrees-set, decode-decompress, decoded-ge, decoded-length, decoded-lt,
     mod-m-12, mod-m-lt, twin-decoded-at
 from Rattle.mlkem.crate.needs use
     ntt-poly_element_decode_and_decompress-loop-i-preserved-goal,
@@ -66,6 +67,22 @@ ntt-poly_element_decode_and_decompress-loop-i-preserved known =
             ∙ mod-m-12 d coef twelve below in
         ( rw way.coefficient-is below, way.coefficient-is ∙ sym spec )
     ] in
+  -- For d = 12, the value read is below q (else the function returned InvalidBlob).
+  let checked_new : d ≡ 12 → (j : ℕ) → j < i + 1 → bits_value 12 0 (drop (j * 12) B) < 3329 =
+    λ twelve j lt.
+      let cases : (j < i) ⊎ (j ≡ i) = omega lt in
+      elim cases [
+        inl before ↦ outer.8 twelve j before
+      | inr here ↦
+          let below : coef < 3329 =
+            elim known.if-n_bits_per_coefficient-lt12.branch [
+              inl way ↦ absurd (omega (way.if-n_bits_per_coefficient-lt12.is, twelve))
+            | inr way ↦ way.if-coefficient-ge3329.is
+            ] in
+          let bv : bits_value d 0 (drop (i * d) B) ≡ coef =
+            ap (bits_value d 0) (sym bits_d) ∙ bits_value-BEj d coef Rest ∙ mod-eq_of_lt coef_ok in
+          subst (λ e. bits_value e 0 (drop (j * e) B) < 3329) twelve (rw (here, bv) below)
+      ] in
   let n_is : (i + 1) % address_space known.target ≡ i + 1 =
     rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
   let e_next : (i + 1) * d ≡ i * d + d = omega in
@@ -81,6 +98,7 @@ ntt-poly_element_decode_and_decompress-loop-i-preserved known =
     , inn.6
     , sym rest_eq
     , agrees-set c (decoded d src) i v outer.7 written.1
+    , checked_new
     )
 
 pub ntt-poly_element_decode_and_decompress-returns-clause-decompressed {𝓁} :
