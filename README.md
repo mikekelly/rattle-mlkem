@@ -17,40 +17,48 @@ decapsulate_768(dk: &[u8; 2400], ct: &[u8; 1088], secret: &mut [u8; 32]) -> bool
 
 `encapsulate_*` returns false if `ek` fails FIPS 203's modulus check (§7.2). `decapsulate_*`
 returns false if `dk` fails the hash check (§7.3), and also, like SymCrypt, if `s` or `t` in
-`dk` holds a coefficient that is not below q; otherwise it returns true, with implicit
-rejection on a bad ciphertext.
+`dk` holds a coefficient that is not below q, which narrows the keys it accepts beyond FIPS
+203's checks; otherwise it returns true, with implicit rejection on a bad ciphertext (so true
+does not mean that the ciphertext was genuine).
+
+These are deterministic primitives. A production integration must supply fresh randomness
+from an approved generator, keep the deterministic interfaces away from untrusted callers,
+and destroy intermediate values (FIPS 203 §3.3). This repository does not establish FIPS
+module compliance or validation.
 
 ## What is proved, and what is only tested
 
 Each library passes Rattle's proof check and declares no axioms. A library's contracts count
 once a proved program uses them (the threat model's
-["Unlinked libraries"](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#known-holes)).
+["Unlinked libraries"](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#known-holes)).
 The test driver, `cli/mlkemcli`, is such a program: it calls every public function, and has a
 verdict, Rattle's
-[guarantee](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#what-a-verified-build-guarantees)
+[guarantee](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#what-a-verified-build-guarantees)
 that every run of its executable has no undefined behavior, for any input, with every call into
 `mlkem`, `sha3` and `keccak` meeting its contract. That executable is the one that the tests run.
 
 | Claim | Status | Where |
 |---|---|---|
 | All of `mlkem` is `#[total]` except `SampleNTT` and its callers: no panic, every index in bounds, no overflow, every loop terminates. `SampleNTT`'s loop has no bound that is proved here (SymCrypt proves it ends from properties of Keccak), so it and its callers, the public functions among them, are `#[partial]` and `#[never_panics]`: they never panic, but their termination is not proved | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
-| Every `debug_assert!` of SymCrypt's code holds, as a `requires`, `ensures`, loop invariant or `prove!`: every coefficient is below q (a ghost invariant of `PolyElement`), and the intermediate bounds of the reductions and accumulations (3494, 4698, 8026, 1368, and the centred binomial range [−2, 2]) | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
+| The `debug_assert!`s of SymCrypt's portable arithmetic and workflow code hold, as a `requires`, `ensures`, loop invariant or `prove!`: every coefficient is below q (a ghost invariant of `PolyElement`), and the intermediate bounds of the reductions and accumulations (3494, 4698, 8026, 1368, and the centred binomial range [−2, 2]). Two are weaker here: where SymCrypt asserts that a PRF state is SHAKE256, the port requires SHAKE128 or SHAKE256 (its callers set SHAKE256), and SymCrypt's checks of ciphertext sizes against the parameter sets are replaced by bounds | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
 | Every run of the driver's executable has no undefined behavior, for any input, and every call that it makes into `mlkem`, `sha3` and `keccak` meets its contract | **Proved**: the driver's verdict | `cli/` |
-| The twin (FIPS 203 in AnTT, transliterated from SymCrypt's Lean spec) gives the answers of 170 known-answer tests from NIST ACVP (ML-KEM-768 and ML-KEM-1024), C2SP CCTV and Wycheproof, including whole KeyGen, Encaps and Decaps, under AnTT's default step limit | **Proved**, by `refl` (whole functions by joining proved pieces) | `fips203/kats/` |
+| The twin (FIPS 203 in AnTT, transliterated from SymCrypt's Lean spec) gives the published answers in 170 theorems: intermediate and whole-function values (KeyGen, Encaps, Decaps) from NIST ACVP (ML-KEM-768 and ML-KEM-1024), C2SP CCTV and Wycheproof, plus a few internal checks. Several theorems can come from one vector; [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) lists them | **Proved**, by `refl` (whole functions by joining proved pieces), under AnTT's default step limit | `fips203/kats/` |
 | The twin's BitsToBytes and BytesToBits equal those of rattle-sha3's FIPS 202 twin on every input | **Proved** | `fips203/specs/Conversions.antt` |
-| The twin says what FIPS 203 says | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |
+| The twin says what FIPS 203 says, for inputs of the right sizes. Its SampleNTT stops after 2^64 steps, where FIPS 203's loop has no bound; no input is known to come near it | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |
 | Key generation, encapsulation and decapsulation give FIPS 203's outputs | **Tested only**: the code has no functional contract against the twin yet | `tests/` |
 
 ## The tests
 
-All run on the verified driver, and all pass:
+All run on the verified driver, and all pass. The counts are driver checks (a request and its
+answer); one source vector can give more than one.
 
 | Suite | ML-KEM-768 | ML-KEM-1024 | What it covers |
 |---|---|---|---|
 | NIST ACVP (`tests/vectors.py`) | 80 | 80 | key generation, encapsulation, decapsulation of valid and modified ciphertexts, and the encapsulation- and decapsulation-key checks |
-| Wycheproof | 736 | 742 | key generation from seeds; decapsulation, including `Strcmp` and `MalleableCiphertext` cases and wrong lengths; encapsulation, including `ModulusOverflow` keys; semi-expanded decapsulation keys |
+| Wycheproof | 736 (575 vectors) | 742 (580 vectors) | key generation from seeds; decapsulation, including `Strcmp` and `MalleableCiphertext` cases and wrong lengths; encapsulation, including `ModulusOverflow` keys and wrong lengths; semi-expanded decapsulation keys |
 | C2SP CCTV | 785 | 1,045 | encapsulation keys that fail the modulus check (780 and 1,040), `strcmp` ciphertexts, "unlucky" keys whose matrix needs many XOF reads, and the intermediate-values run |
-| Go's `crypto/mlkem` accumulated test | 100 and 10,000 tests (and 1,000,000 with `--million`) | — | the hash of every output of deterministic key generations, encapsulations, and decapsulations of valid and random ciphertexts |
+| Go's `crypto/mlkem` accumulated test | 100 and 10,000 tests (and 1,000,000 with `--million`) | — | over deterministic tests, a hash of each ek, ciphertext and secret, and of the secret from decapsulating a random ciphertext, with a check that decapsulation recovers each encapsulated secret |
+| Key-import policy | 4 | 4 | a decapsulation key with one coefficient of `s`, or of `t` (with H(ek) recomputed), set to 3328 is accepted, and set to 3329 is rejected |
 | OpenSSL 3.5 interoperability (`tests/openssl.py`) | 100 per seed | 100 per seed | 25 key pairs from the same seeds: equal keys; OpenSSL encapsulates, the driver decapsulates; the driver encapsulates, OpenSSL decapsulates; a tampered ciphertext gives both the same implicit-rejection secret |
 
 **CCTV's vectors follow FIPS 203's draft.** Its README says so: they target FIPS 203 ipd,
@@ -104,8 +112,16 @@ not below q. Wipes are plain stores, which an optimizer may remove.
 
 Rattle publishes no binaries, so build its compiler from source. Clone
 [anthropics/rattle](https://github.com/anthropics/rattle) next to this repository, as
-`../rattle`, check out commit `3237c1496`, and run `./bootstrap.sh` in `../rattle/rattle`. It
-takes hours (2 h 12 min on 8 cores for us). Its build is reproducible, so
+`../rattle`, check out commit `3237c1496`, and follow its
+[README](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md)
+(an x86-64 Linux host with AVX2, rustup, GCC and GNU tools). In `../rattle/rattle`:
+
+```sh
+(cd ../antt && rustup target add x86_64-unknown-linux-musl)
+./bootstrap.sh
+```
+
+It takes hours (2 h 12 min on 8 cores for us). Its build is reproducible, so
 `../rattle/rattle/build/rattle` should have SHA-256
 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Bazel fetches rattle-sha3
 itself, at the commit pinned in `MODULE.bazel`.
@@ -127,14 +143,18 @@ about 4 minutes on 8 cores. Settings for one machine, such as `--jobs`, go in an
 To believe the proved claims, read:
 
 - the contracts in `mlkem/src/` (in particular the ghost invariant of `PolyElement` and the
-  `requires` and `ensures` of the arithmetic in `ntt.rt`);
+  `requires` and `ensures` of the arithmetic in `ntt.rt`), and the definitions that they use in
+  `mlkem/specs/Lib.antt` (`reduced`, `valid_params`, `acc_le`, `acc_grows` and the sizes);
 - the twin, `fips203/specs/Fips203.antt`, against FIPS 203
   ([docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) is our reading of it), and the FIPS 202 twin of
-  rattle-sha3 that it builds on.
+  rattle-sha3 that it builds on;
+- for the known answers, the statements of the theorems in `fips203/kats/specs/` against the
+  vectors that they cite (AnTT checks the proofs, but not that a statement quotes its vector
+  correctly; `tools/antt_kats_203.py` writes them from `testdata/`).
 
-Nothing else in `specs/` or `proofs/` needs reading, since AnTT checks it. Beyond that, the
+Nothing else in `proofs/` needs reading, since AnTT checks it. Beyond that, the
 claims rest on Rattle's
-[trusted base](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md),
+[trusted base](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md),
 which includes its front end, AnTT, and a model of x86 and Linux. AnTT's native arithmetic on
 natural numbers (its built-in `nat` extension, which Rattle's own logic enables) is part of
 that base, and matters most for the known-answer tests, which compute with the twin.
@@ -150,5 +170,7 @@ projects, which keeps its own licence. [NOTICE](NOTICE) lists the sources.
   [third_party/symcrypt/LICENSE.txt](third_party/symcrypt/LICENSE.txt).
 - `MODULE.bazel` and `.bazelrc` copy some of Rattle's settings, and those keep Rattle's
   Apache-2.0 licence ([third_party/rattle/LICENSE.txt](third_party/rattle/LICENSE.txt)).
-- The test vectors keep their own terms: NIST's are works of the US government, Wycheproof's
-  are Apache-2.0, and CCTV's are CC0 1.0.
+- The test vectors keep their own terms: NIST's ACVP files come with NIST's notice
+  ([third_party/acvp/NOTICE.txt](third_party/acvp/NOTICE.txt)), Wycheproof's are Apache-2.0
+  ([third_party/wycheproof/LICENSE](third_party/wycheproof/LICENSE)), and CCTV's are CC0 1.0.
+  `tests/vectors.py` quotes three hashes from Go's tests (BSD 3-Clause).

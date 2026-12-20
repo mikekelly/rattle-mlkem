@@ -2,13 +2,15 @@
 
 Fetched on 20 December 2026, pinned to these commits. SHA-256 of each file follows.
 
-- `acvp/`: NIST ACVP-Server, https://github.com/usnistgov/ACVP-Server, commit c719d09ba78c, `gen-val/json-files/ML-KEM-keyGen-FIPS203/` and `ML-KEM-encapDecap-FIPS203/`. Works of the US government.
+- `acvp/`: NIST ACVP-Server, https://github.com/usnistgov/ACVP-Server, commit c719d09ba78c, `gen-val/json-files/ML-KEM-keyGen-FIPS203/` and `ML-KEM-encapDecap-FIPS203/`. From the National Institute of Standards and Technology; its
+  notice is in `third_party/acvp/NOTICE.txt`.
 - `wycheproof/`: C2SP Wycheproof, https://github.com/C2SP/wycheproof, commit cb2308fa39a7, `testvectors_v1/mlkem_768_*.json` and `mlkem_1024_*.json`. Apache License 2.0.
 - `cctv/`: C2SP CCTV, https://github.com/C2SP/CCTV, commit b88c4b206254, `ML-KEM/` (README, and the ML-KEM-768 and ML-KEM-1024 files of `intermediate/`, `modulus/`, `strcmp/` and `unluckysample/`, with `/` written as `-`). CC0 1.0.
 
-- Go's accumulated-test hashes (in `tests/vectors.py`, not a file here): golang/go, commit
-  203c30e5a71d, `src/crypto/internal/fips140/mlkem/mlkem_test.go`, `TestAccumulated`, for
-  ML-KEM-768 under final FIPS 203 (100, 10,000 and 1,000,000 tests). BSD 3-Clause.
+- Go's accumulated-test hashes (quoted in `tests/vectors.py`, not a file here): golang/go,
+  commit 203c30e5a71d, `src/crypto/mlkem/mlkem_test.go`, lines 238 to 247, `TestAccumulated`,
+  for ML-KEM-768 under final FIPS 203 (100, 10,000 and 1,000,000 tests). BSD 3-Clause.
+  https://github.com/golang/go/blob/203c30e5a71d/src/crypto/mlkem/mlkem_test.go#L238-L247
 
 ```
 47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122  acvp/ML-KEM-encapDecap-FIPS203-expectedResults.json

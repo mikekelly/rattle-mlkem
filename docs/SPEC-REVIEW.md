@@ -123,7 +123,7 @@ every answer of that kind in the suite.
 | §4.2.1: Decompress_d(y) = ⌈(q / 2^d) · y⌋ | `Decompress` | Yes. CCTV's u′, v′ and μ |
 | §4.2.1, Algorithm 5: ByteEncode_d | `ByteEncode` | b[i·d + j] = a mod 2, a = (a − b[i·d + j]) / 2, with a = F[i] read mod m; departure 3. d = 1, 4, 5, 10, 11, 12 |
 | §4.2.1, Algorithm 6: ByteDecode_d | `ByteDecode` | F[i] = Σ_j b[i·d + j] · 2^j mod m; departure 3. d = 1, 4, 5, 10, 11, 12 |
-| §4.2.2, Algorithm 7: SampleNTT(B) | `SampleNTT` | Steps as FIPS 203: d₁ = C[0] + 256(C[1] mod 16), d₂ = ⌊C[1] / 16⌋ + 16·C[2], d₂ taken only while j < 256. The loop is bounded: departure 6. 128 SampleNTTs, of CCTV's Â and of 13 more matrices |
+| §4.2.2, Algorithm 7: SampleNTT(B) | `SampleNTT` | Steps as FIPS 203: d₁ = C[0] + 256(C[1] mod 16), d₂ = ⌊C[1] / 16⌋ + 16·C[2], d₂ taken only while j < 256. The loop is bounded: departure 6. 128 SampleNTT evaluations, on 109 distinct inputs, plus 10 whole SampleMatrix calls (on 9 distinct seeds) in the joined KeyGen and Encrypt theorems |
 | §4.2.2, Algorithm 8: SamplePolyCBD_η(B) | `SamplePolyCBD` | x = Σ_{j<η} b[2iη + j], y = Σ_{j<η} b[2iη + η + j], f[i] = x − y mod q; departure 3. η = 2 |
 | §4.3: BitRev₇ | `bitRev` (Lean's `bitRev n i`) | Bit k of the result is bit n − 1 − k of i. Lean's `#guard`s |
 | §4.3: ζ^BitRev₇(i), ζ^(2·BitRev₇(i) + 1) | `ζ_pow (bitRev 7 i)`, computed | Computed as 17^k mod q, as Lean's `ζ ^ k` in `ZMod q`: no table to mistype. Appendix A's first eight of each |
@@ -146,8 +146,8 @@ every answer of that kind in the suite.
 
 FIPS 203's length checks (Algorithms 20 and 21, and the other input checks of §7.2 and §7.3)
 are by type in Lean, and are assumed in the twin: on inputs of other lengths it says nothing
-meaningful. §3.3's RBG is Lean's random tape (departure 11); §3.4 (destroying intermediate
-values) and Appendix B are not formalized, in Lean or here.
+meaningful. §3.3's RBG is Lean's random tape (departure 11); §3.3's requirement to destroy intermediate
+values, and Appendix B, are not formalized, in Lean or here.
 
 ## Where it departs from the Lean text
 

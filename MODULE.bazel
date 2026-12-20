@@ -1,4 +1,4 @@
-"""rattle-mlkem: ML-KEM-768 (FIPS 203) in Rattle, ported from SymCrypt."""
+"""rattle-mlkem: ML-KEM-768 and ML-KEM-1024 (FIPS 203) in Rattle, ported from SymCrypt."""
 
 # The Rust toolchain settings below are copied from Rattle's rattle/MODULE.bazel, which is
 # Copyright 2026 Anthropic PBC, SPDX-License-Identifier: Apache-2.0 (see NOTICE).

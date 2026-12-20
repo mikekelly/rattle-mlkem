@@ -13,9 +13,17 @@ Sources (testdata/SOURCES.md has commits and hashes):
   generation hashes G(d) where the final standard hashes G(d ‖ k). So the values that key
   generation produces from d (ek, dk, and CCTV's accumulated hashes) don't apply, and only
   their encapsulation, decapsulation and key-check parts are used.
-- Go's crypto/mlkem TestAccumulated (final FIPS 203, ML-KEM-768): the accumulated hash of
-  10,000 deterministic key generations, encapsulations and decapsulations (and of 1,000,000
-  with --million).
+- Go's crypto/mlkem TestAccumulated (final FIPS 203, ML-KEM-768): a hash over 10,000
+  deterministic tests (and 1,000,000 with --million) of each test's ek, ciphertext and secret,
+  and of the secret from decapsulating a random ciphertext, with a check that decapsulation
+  recovers each encapsulated secret.
+- The key-import policy: SymCrypt (and so this port) also rejects a decapsulation key whose s
+  or t holds a coefficient that is not below q, beyond FIPS 203's checks. Keys made from an
+  ACVP key, with one coefficient set to 3328 (accepted) or 3329 (rejected), and the embedded
+  H(ek) recomputed so that only that check can reject them.
+
+Results count driver checks: one request and its answer. A source vector can give more than
+one check (key generation and decapsulation, for example).
 
 Each request names its parameter set: `keygen 768 SEEDHEX`, `encaps 1024 EKHEX MHEX`, and so
 on.
@@ -33,7 +41,7 @@ import subprocess
 import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata")
-# Go's src/crypto/internal/fips140/mlkem/mlkem_test.go, TestAccumulated (testdata/SOURCES.md).
+# Go's src/crypto/mlkem/mlkem_test.go, TestAccumulated (testdata/SOURCES.md).
 GO_ACCUMULATED = {
     100: "1114b1b6699ed191734fa339376afa7e285c9e6acf6ff0177d346696ce564415",
     10000: "8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc",
@@ -41,7 +49,19 @@ GO_ACCUMULATED = {
 }
 SIZES = {768: (1184, 2400, 1088), 1024: (1568, 3168, 1568)}  # ek, dk, ciphertext
 SEED, M, K = 64, 32, 32
-NOT_INVALID = object()  # any well-formed answer but `invalid`
+class WellFormed:
+    """Any well-formed success: hex fields of these byte lengths."""
+
+    def __init__(self, *sizes):
+        self.sizes = sizes
+
+    def __str__(self):
+        return "hex of " + " and ".join(f"{n} bytes" for n in self.sizes)
+
+    def matches(self, answer):
+        fields = answer.split()
+        return len(fields) == len(self.sizes) and all(
+            len(f) == 2 * n and all(c in "0123456789abcdef" for c in f) for f, n in zip(fields, self.sizes))
 
 
 def load(path):
@@ -92,10 +112,9 @@ class Suite:
         failures = []
         got = drive(binary, [line for _, line, _ in self.cases])
         for (name, line, want), have in zip(self.cases, got):
-            ok = have != "invalid" if want is NOT_INVALID else have == want.lower()
+            ok = want.matches(have) if isinstance(want, WellFormed) else have == want.lower()
             if not ok:
-                wanted = "anything but invalid" if want is NOT_INVALID else want
-                failures.append((name, line, wanted, have))
+                failures.append((name, line, str(want), have))
         for name, line in self.malformed:
             result = subprocess.run([binary], input=line + "\n", capture_output=True, text=True)
             if result.returncode != 2 or result.stdout:
@@ -104,8 +123,8 @@ class Suite:
         for name, line, want, have in failures[:10]:
             print(f"FAIL {name}\n  request {line[:100]}\n  want {str(want)[:64]}\n  got  {have[:64]}")
         total = len(self.cases) + len(self.malformed)
-        print(f"{self.label}: {total - len(failures)} of {total} cases passed "
-              f"({len(self.malformed)} of them wrong-length inputs, which the driver must reject)")
+        rejected = f", {len(self.malformed)} of them malformed requests that must exit 2" if self.malformed else ""
+        print(f"{self.label}: {total - len(failures)} of {total} driver checks passed{rejected}")
         return len(failures)
 
 
@@ -136,10 +155,10 @@ def acvp(binary, ps):
             elif function == "encapsulationKeyCheck":
                 # Any m: the key check decides whether encapsulation succeeds.
                 suite.add(name, f"encaps {ps} {t['ek']} {'00' * M}",
-                          NOT_INVALID if t["testPassed"] else "invalid")
+                          WellFormed(CT, K) if t["testPassed"] else "invalid")
             elif function == "decapsulationKeyCheck":
                 suite.add(name, f"decaps {ps} {t['dk']} {'00' * CT}",
-                          NOT_INVALID if t["testPassed"] else "invalid")
+                          WellFormed(K) if t["testPassed"] else "invalid")
             else:
                 raise SystemExit(f"unknown ACVP function {function}")
     return suite.run(binary)
@@ -218,9 +237,39 @@ def go_accumulated(binary, million):
     return suite.run(binary)
 
 
+def set_coefficient(encoded, index, value):
+    """ByteEncode12: coefficient i is 12 bits at bit 12 i, little-endian."""
+    out = bytearray(encoded)
+    bit = 12 * index
+    for b in range(12):
+        byte, shift = divmod(bit + b, 8)
+        out[byte] = (out[byte] & ~(1 << shift)) | (((value >> b) & 1) << shift)
+    return bytes(out)
+
+
+def key_import(binary, ps):
+    import hashlib
+    EK, DK, CT = SIZES[ps]
+    k = {768: 3, 1024: 4}[ps]
+    suite = Suite(f"ML-KEM-{ps} key-import policy")
+    keygen = load("acvp/ML-KEM-keyGen-FIPS203-internalProjection.json")
+    t = next(t for g in keygen["testGroups"] if g["parameterSet"] == f"ML-KEM-{ps}" for t in g["tests"])
+    dk = bytes.fromhex(t["dk"])
+    dk_pke, ek, h, z = dk[:384 * k], dk[384 * k:768 * k + 32], dk[768 * k + 32:768 * k + 64], dk[768 * k + 64:]
+    assert hashlib.sha3_256(ek).digest() == h and len(dk) == DK
+    ct = "00" * CT
+    for value, want in ((3328, WellFormed(K)), (3329, "invalid")):
+        bad_s = set_coefficient(dk_pke, 0, value) + ek + h + z
+        suite.add(f"s[0][0] = {value}", f"decaps {ps} {bad_s.hex()} {ct}", want)
+        ek_t = set_coefficient(ek[:384 * k], 0, value) + ek[384 * k:]
+        bad_t = dk_pke + ek_t + hashlib.sha3_256(ek_t).digest() + z
+        suite.add(f"t[0][0] = {value}, H(ek) recomputed", f"decaps {ps} {bad_t.hex()} {ct}", want)
+    return suite.run(binary)
+
+
 def main():
     binary = sys.argv[1]
-    failures = sum(suite(binary, ps) for ps in (768, 1024) for suite in (acvp, wycheproof, cctv))
+    failures = sum(suite(binary, ps) for ps in (768, 1024) for suite in (acvp, wycheproof, cctv, key_import))
     failures += go_accumulated(binary, "--million" in sys.argv[2:])
     sys.exit(1 if failures else 0)
 
