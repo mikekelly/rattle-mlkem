@@ -47,7 +47,8 @@ run; what it prints is checked by the tests.
 | The twin (FIPS 203 in AnTT, transliterated from SymCrypt's Lean spec) gives the published answers in 170 theorems: intermediate and whole-function values (KeyGen, Encaps, Decaps) from NIST ACVP (ML-KEM-768 and ML-KEM-1024), C2SP CCTV and Wycheproof, plus a few internal checks. Several theorems can come from one vector; [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) lists them | **Proved**, by `refl` (whole functions by joining proved pieces), under AnTT's default step limit | `fips203/kats/` |
 | The twin's BitsToBytes and BytesToBits equal those of rattle-sha3's FIPS 202 twin on every input | **Proved** | `fips203/specs/Conversions.antt` |
 | The twin says what FIPS 203 says, for inputs of the right sizes. Its SampleNTT stops after 2^64 steps, where FIPS 203's loop has no bound; no input is known to come near it | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |
-| Key generation, encapsulation and decapsulation give FIPS 203's outputs | **Tested only**: the code has no functional contract against the twin yet | `tests/` |
+| The arithmetic, sampling and encoding kernels (every function of `mlkem/src/ntt.rt` but SampleNTT) compute the twin's functions: `mod_reduce`, `mod_add`, `mod_sub`, and `mont_mul` (with R⁻¹ = 169, for R = 2^16); compress-and-encode is ByteEncode_d ∘ Compress_d (ByteEncode₁₂ for d = 12); decode-and-decompress is Decompress_d ∘ ByteDecode_d, and for d = 12 it reports an error exactly when FIPS 203's modulus check fails; the binomial sampler is SamplePolyCBD; the NTT is exactly the twin's NTT, and the inverse NTT is NTT⁻¹ times R; multiply-and-accumulate adds MultiplyNTTs (mod q, to an unreduced accumulator); and the vector and matrix functions are the twin's vector NTT, inner product, matrix–vector product (times R⁻¹), transpose, and vector encodings | **Proved**: contracts in `mlkem/src/ntt.rt` cite the twin. [docs/PROOFS.md](docs/PROOFS.md) lists each, with what it means in FIPS 203's terms | `mlkem/src/ntt.rt`, `mlkem/proofs/` |
+| Key generation, encapsulation and decapsulation give FIPS 203's outputs, and so do SampleNTT and the SHAKE wrappers that they use | **Tested only**: these have no functional contract yet (the kernels that they are built from do) | `tests/` |
 
 ## The tests
 
@@ -74,7 +75,11 @@ the code also reproduces CCTV's hashes (see [docs/PORTING.md](docs/PORTING.md)).
 **Planted bugs.** By hand during development (the patches are not in this repository):
 dropping the mask in `mod_reduce`, an off-by-one loop bound in compress-and-encode, one
 Montgomery twiddle constant changed by 1, a wrong source step in the binomial sampler, and the
-driver without its even-length check on hex each failed the build. Eighteen bugs planted in
+driver without its even-length check on hex each failed the build. Twenty-two bugs that keep
+the code memory-safe but break a functional contract (compress without its rounding, a swapped
+NTT butterfly, NTT layers in the wrong order, a wrong γ table entry, the matrix read as (j, i),
+and others) each failed the build, and so did contracts stated with 170 for R⁻¹ or 3330 for q
+([docs/PROOFS.md](docs/PROOFS.md) has the table). Eighteen bugs planted in
 the twin (a wrong ζ, Compress rounding down, swapped matrix indices, a missing domain
 separator, swapped Decaps branches, and others) each failed its known answers;
 [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) has the table.
@@ -84,7 +89,9 @@ separator, swapped Decaps branches, and others) each failed its known answers;
 Rattle makes no claim about timing. The port keeps SymCrypt's branch-free code on secret data
 (masks and wrapping arithmetic, a constant-time compare and copy for implicit rejection, and no
 division), and [docs/PORTING.md](docs/PORTING.md) lists every place where its instructions
-differ from SymCrypt's. In the optimized driver, by reading its machine code:
+differ from SymCrypt's. In the optimized driver (`bazel-bin/cli/mlkemcli`, SHA-256
+`db95fb84681d9908cd00d0ff9df2f7d6d98830942c1d770b4b1e19249b860e37` for us), by reading its
+machine code:
 
 - No `div` or `idiv` instruction is in ML-KEM's code (the 35 in the executable are in the heap
   allocator and runtime).
@@ -108,7 +115,7 @@ not below q. Wipes are plain stores, which an optimizer may remove.
 | `tests/` | The vector and OpenSSL tests |
 | `testdata/` | NIST ACVP, Wycheproof and CCTV vectors, with their sources and hashes in `testdata/SOURCES.md` |
 | `tools/` | The KAT generator and its CCTV reader |
-| `docs/` | The review of the twin against FIPS 203, and the changes from SymCrypt's Rust |
+| `docs/` | The review of the twin against FIPS 203 (`SPEC-REVIEW.md`), the functional contracts and how they are proved (`PROOFS.md`), and the changes from SymCrypt's Rust (`PORTING.md`) |
 
 ## Building and testing
 
@@ -144,9 +151,11 @@ about 4 minutes on 8 cores. Settings for one machine, such as `--jobs`, go in an
 
 To believe the proved claims, read:
 
-- the contracts in `mlkem/src/` (in particular the ghost invariant of `PolyElement` and the
-  `requires` and `ensures` of the arithmetic in `ntt.rt`), and the definitions that they use in
-  `mlkem/specs/Lib.antt` (`reduced`, `valid_params`, `acc_le`, `acc_grows` and the sizes);
+- the contracts in `mlkem/src/` (in particular the ghost invariant of `PolyElement`, and the
+  `requires` and `ensures` of `ntt.rt`, whose functional clauses cite the twin as `fips`), and
+  the definitions that they use in `mlkem/specs/Lib.antt` (`reduced`, `valid_params`,
+  `acc_le`, `acc_grows`, the sizes, and `R`, `R_INV`, `polys`, `matrix` and `acc_adds`, which
+  say how the code's arrays are read as the twin's polynomials, vectors and matrices);
 - the twin, `fips203/specs/Fips203.antt`, against FIPS 203
   ([docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) is our reading of it), and the FIPS 202 twin of
   rattle-sha3 that it builds on;

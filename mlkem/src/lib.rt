@@ -720,11 +720,12 @@ pub(crate) fn decapsulate(pk_mlkem_key: &Key, pb_ciphertext: &[u8], pb_agreed_se
     p_shake_state.append(pb_read_ciphertext);
     p_shake_state.extract(&mut pb_implicit_rejection_secret, false);
 
-    // Constant time test if re-encryption successful
+    // Test if re-encryption was successful, without branching on the data (meant to be
+    // constant time; Rattle proves nothing about timing)
     let successful_reencrypt = const_time_slices_equal(pb_reencapsulated_ciphertext, pb_read_ciphertext);
 
     // If not successful, perform side-channel-safe copy of Implicit Rejection secret over Decapsulated secret
-    // Use constant-time selection: if successful, use pb_decapsulated_secret; otherwise use pb_implicit_rejection_secret
+    // Branch-free selection: if successful, use pb_decapsulated_secret; otherwise use pb_implicit_rejection_secret
     let cb_copy = (successful_reencrypt as u32).wrapping_sub(1) & (SIZEOF_AGREED_SECRET as u32);
     const_time_array_copy(&pb_implicit_rejection_secret, &mut pb_decapsulated_secret, cb_copy);
 

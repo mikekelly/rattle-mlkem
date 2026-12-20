@@ -72,10 +72,11 @@ Each is what every caller passes, and each is proved at every call.
   `n_bits_per_coefficient * 32` bytes; `poly_element_sample_cbd_from_bytes` for `64 * eta`.
 - `sizeof_encoded_uncompressed_vector` and the two key sizes require `n_rows ≤ 4`, so their
   multiplications cannot overflow.
-- `key_set_value`, `key_get_value`, `encapsulate_internal` and `alice_setup` ensure when they
-  return `NoError` (for example `encapsulate_internal`, whenever the buffers have the right
-  sizes), and the functions that take `&mut Key` ensure they keep its parameters and
-  `has_private_key`. These let `decapsulate` prove SymCrypt's `debug_assert!(sc_error ==
+- `key_set_value`, `key_get_value` and `encapsulate_internal` ensure when they return
+  `NoError` (for example `encapsulate_internal`, whenever the buffers have the right sizes), and
+  `alice_setup` that it returns true given buffers of the right sizes. `key_set_value` keeps
+  the key's parameters and, given a private seed, ensures `has_private_key`; the other
+  functions that take `&mut Key` keep its parameters and `has_private_key`. These let `decapsulate` prove SymCrypt's `debug_assert!(sc_error ==
   Error::NoError)` after re-encapsulation, and `generate_*` prove its calls succeed.
 - `MlKemHashState`'s methods state which algorithm the state has, so that SymCrypt's asserts on
   `get_alg()` are the `requires` of `extract` and of SampleNTT.

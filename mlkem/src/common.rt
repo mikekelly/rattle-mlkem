@@ -47,12 +47,12 @@ pub(crate) fn wipe_slice_u32(pb_dst: &mut [u32])
     }
 }
 
-/// Compares two byte slices in constant time, ensuring that:
-/// - All bytes from both slices are read
-/// - The comparison time does not depend on where the first difference occurs
-/// - Returns true if all bytes match, false otherwise
+/// Compares two byte slices, returning true if all bytes match. As in SymCrypt, it is written to
+/// read every byte of both slices, so that its time does not depend on where the first
+/// difference is. That is the intent: Rattle proves nothing about timing (see the README).
 ///
-/// Wrapper function for runtime-sized slices, with length equality checked at runtime, generating a panic if lengths differ.
+/// Wrapper function for runtime-sized slices. Equal lengths are a precondition, proved at
+/// every call (SymCrypt checks them at run time).
 pub(crate) fn const_time_slices_equal(a: &[u8], b: &[u8]) -> bool
     requires { length a.now ≡ length b.now }
 {
@@ -81,11 +81,10 @@ fn const_time_slices_equal_impl(a: &[u8], b: &[u8]) -> bool
 
 /// Constant-time memory copy based on a copy size.
 ///
-/// Copies bytes from source `a` to destination `b` in constant time,
-/// based on the specified `copy_size`. The function ensures that:
-/// - All bytes from both source and destination are read and all bytes in the destination slice are written
-/// - The copy operation time does not depend on the `copy_size`
-/// - Only the first `copy_size` bytes are copied from `a` to `b`
+/// Copies the first `copy_size` bytes from source `a` to destination `b`. As in SymCrypt, it is
+/// written to read every byte of both and write every byte of `b`, so that its time does not
+/// depend on `copy_size`. That is the intent: Rattle proves nothing about timing (see the
+/// README).
 ///
 /// Wrapper function for static-length arrays, with length equality enforced at compile time.
 pub(crate) fn const_time_array_copy(a: &[u8; 32], b: &mut [u8; 32], copy_size: u32)

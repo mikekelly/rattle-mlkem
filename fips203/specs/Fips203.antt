@@ -1,6 +1,8 @@
 -- FIPS 203: the Module-Lattice-Based Key-Encapsulation Mechanism Standard (ML-KEM).
 --
--- This is the specification that the functional contracts in this repository cite. It is a
+-- This is the specification that the functional contracts in this repository cite: those of
+-- the arithmetic, sampling and encoding kernels in mlkem/src/ntt.rt (key generation,
+-- encapsulation and decapsulation have none yet). It is a
 -- transliteration of SymCrypt's Lean specification, SymCRust/lean/Spec/MLKEM/Spec.lean, with
 -- the helpers that it takes from Spec/Defs.lean, Spec/NatBit.lean, Spec/Round.lean and
 -- Spec/SHA3/XOF.lean, on the feature/verifiedcrypto branch at commit c2e575a (Copyright (c)

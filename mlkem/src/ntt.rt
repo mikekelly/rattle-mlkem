@@ -480,7 +480,7 @@ pub(crate) fn poly_element_ntt(pe_src: &mut PolyElement)
 }
 
 // INTTFixupTimesRsqr = R^2 * 3303 = (3303<<32) mod Q
-// 3303 constant is fixup from draft FIPS 203
+// 3303 constant is the fixup of FIPS 203's Algorithm 10 (128^-1 mod q)
 // Multiplied by R^2 to additionally multiply coefficients by R after montgomery reduction
 const INTT_FIXUP_TIMES_RSQR: u32 = 1441;
 const INTT_FIXUP_TIMES_RSQR_TIMES_NEQ_Q_INV_MOD_R: u32 = 10079;
@@ -535,7 +535,7 @@ pub(crate) fn poly_element_compress_and_encode(
         let mut coefficient: u32 = pe_src.c[i] as u32; // in range [0, Q-1]
 
         // first compress the coefficient
-        // when n_bits_per_coefficient < 12 we compress per Compress_d in draft FIPS 203;
+        // when n_bits_per_coefficient < 12 we compress per Compress_d of FIPS 203 (§4.2.1);
         if n_bits_per_coefficient < 12
         {
             // Multiply by 2^(n_bits_per_coefficient+1) / Q by multiplying by constant and shifting right
@@ -652,7 +652,7 @@ pub(crate) fn poly_element_decode_and_decompress(
         prove! { n_bits_in_coefficient ≡ n_bits_per_coefficient };
 
         // decompress the coefficient
-        // when n_bits_per_coefficient < 12 we decompress per Decompress_d in draft FIPS 203
+        // when n_bits_per_coefficient < 12 we decompress per Decompress_d of FIPS 203 (§4.2.1)
         // otherwise we perform input validation per 203 6.2 Input validation 2 (Modulus check)
         if n_bits_per_coefficient < 12
         {
@@ -674,6 +674,9 @@ pub(crate) fn poly_element_decode_and_decompress(
             // input validation failure - this can happen with a malformed or corrupt encapsulation
             // or decapsulation key, but this validation failure only triggers on public data; we
             // do not need to be constant time
+            // Note (port): when decoding a decapsulation key's s, the data is secret, so this
+            // early return can reveal where a malformed key's first bad coefficient is. Inherited
+            // from SymCrypt; see docs/PORTING.md and the README.
             return Error::InvalidBlob;
         }
 
@@ -705,7 +708,8 @@ pub(crate) fn poly_element_sample_ntt_from_shake128(
     while i < MLWE_POLYNOMIAL_COEFFICIENTS {
         prove! { curr_buf_index ≤ 24 };
         if curr_buf_index == shake_output_buf.len() {
-            // Note (Rust): shakeOutputBuf[..] seems unnecessary and trips Eurydice (FIXME, see #14)
+            // Note (Rust, SymCrypt): shakeOutputBuf[..] seems unnecessary there, and tripped Eurydice,
+            // the Rust-to-C translator that SymCrypt uses.
             p_state.extract(&mut shake_output_buf, false);
             curr_buf_index = 0;
         }

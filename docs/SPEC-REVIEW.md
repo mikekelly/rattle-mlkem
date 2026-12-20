@@ -1,7 +1,9 @@
 # Review of the twin against FIPS 203
 
-`fips203/specs/Fips203.antt` is the specification that the ML-KEM contracts cite, so it is the
-AnTT a reader has to trust. It was transliterated from SymCrypt's Lean specification
+`fips203/specs/Fips203.antt` is the specification that the functional contracts of the ML-KEM
+kernels (`mlkem/src/ntt.rt`, see [PROOFS.md](PROOFS.md)) cite, and that the known-answer tests
+run, so it is the AnTT a reader has to trust. Key generation, encapsulation and decapsulation
+have no functional contract yet. It was transliterated from SymCrypt's Lean specification
 (`SymCRust/lean/Spec/MLKEM/Spec.lean`, with the helpers it takes from `Spec/Defs.lean`,
 `Spec/NatBit.lean`, `Spec/Round.lean` and `Spec/SHA3/XOF.lean`, commit `c2e575a`), and builds on
 the FIPS 202 twin of [rattle-sha3](https://github.com/mikekelly/rattle-sha3)
