@@ -16,12 +16,20 @@ from std.Path use ap, subst, sym, ◌∙◌
 from native.Nat use mod-add-div
 from native.Bits use bit_and-two-pow-sub-one
 from RattleLanguage.Target use address_space
-from Rattle.fips203.specs.Fips203 use BaseCaseMultiply, MultiplyNTTs, MultiplyNTTs_i, add_q, bitRev, poly_zero, ζ_pow
-from Rattle.mlkem.specs use acc_adds, acc_adds_below, acc_bound, gamma_at
-from Rattle.mlkem.crate.proofs.Lemmas use acc_bound-even, acc_bound-odd, acc_partial-step, acc_partial-unchanged, mont_exact
+from Rattle.fips203.specs.Fips203 use
+    BaseCaseMultiply, MultiplyNTTs, MultiplyNTTs_i, add_q, bitRev, mul_q, poly_add, poly_scalar_mul, poly_zero, zip_with, ζ_pow
+from Rattle.mlkem.specs use acc_adds, acc_adds_below, acc_bound, agrees_below, gamma_at, same_from
+from Rattle.mlkem.crate.proofs.Lemmas use
+    acc_bound-even, acc_bound-odd, acc_le-set0, acc_partial-step, acc_partial-unchanged, mont_exact, reduced-set, zero_below-set
+from Rattle.mlkem.crate.proofs.NttSpec use same_from-set
+from native.List use get_or-map_of_lt, length-map
+from std.List use map
+from native.Nat use mod-lt
 from Rattle.mlkem.crate.proofs.Tables use gamma_twiddle
-from Rattle.mlkem.crate.proofs.Encoding use get_or-of-at
+from Rattle.mlkem.crate.proofs.Encoding use agrees-all, agrees-set, get_or-of-at
 from Rattle.mlkem.crate.needs use
+    ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-loop-i-preserved-goal,
+    ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-clause-added-goal,
     ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal,
     ntt-poly_element_mul_and_accumulate-returns-clause-product-goal
 
@@ -162,3 +170,114 @@ pub ntt-poly_element_mul_and_accumulate-returns-clause-product {𝓁} :
   ntt-poly_element_mul_and_accumulate-returns-clause-product-goal {𝓁}
 ntt-poly_element_mul_and_accumulate-returns-clause-product known k lt =
   rw known.end-pa_dst (known.loop-i.invariant.2 k (omega (lt, known.loop-i-test.is)))
+
+-- montgomery_reduce_and_add_poly_element_accumulator_to_poly_element: each coefficient gains its
+-- accumulator entry times R⁻¹, in ℤ_q: the twin's poly_add f (poly_scalar_mul acc R⁻¹).
+
+pub zip_with-length : (h : ℕ → ℕ → ℕ) (xs ys : List ℕ) → length xs ≡ length ys → length (zip_with h xs ys) ≡ length xs
+zip_with-length h [] ys e = refl
+zip_with-length h (x ∷ xs) [] e = absurd (omega e)
+zip_with-length h (x ∷ xs) (y ∷ ys) e = ap suc (zip_with-length h xs ys (omega e))
+
+pub zip_with-at : (h : ℕ → ℕ → ℕ) (xs ys : List ℕ) (k : ℕ) → k < length xs → k < length ys
+  → get_or (zip_with h xs ys) k 0 ≡ h (get_or xs k 0) (get_or ys k 0)
+zip_with-at h [] ys k lx ly = absurd (omega lx)
+zip_with-at h (x ∷ xs) [] k lx ly = absurd (omega ly)
+zip_with-at h (x ∷ xs) (y ∷ ys) zero lx ly = refl
+zip_with-at h (x ∷ xs) (y ∷ ys) (suc k) lx ly = zip_with-at h xs ys k (omega lx) (omega ly)
+
+-- One Montgomery step of p is p · R⁻¹ in ℤ_q.
+pub mont-step : (p inv a d : ℕ) → inv ≡ (p * 3327) % 65536 → a ≡ (p + inv * 3329) / 65536
+  → (d + a) % 3329 ≡ add_q d (mul_q p 169)
+mont-step p inv a d einv ea =
+  let exact = mont_exact p 1 in
+  let wq : a * 65536 ≡ p + inv * 3329 = omega (ea, einv, exact) in
+  omega wq
+
+-- The code's final reduction of c < 3q: subtract 2q, then add q while negative, twice.
+pub reduce3 : (c c1 c2 c3 : ℕ) → c < 9987 → c1 ≡ (c + 4294967296 - 2 * 3329) % 4294967296
+  → c2 ≡ (c1 + bit_and 3329 (c1 / 2 ^ 16)) % 4294967296 → c3 ≡ (c2 + bit_and 3329 (c2 / 2 ^ 16)) % 4294967296
+  → c3 ≡ c % 3329
+reduce3 c c1 c2 c3 small e1 e2 e3 =
+  let cases : (6658 ≤ c) ⊎ ((3329 ≤ c) × (c < 6658) ⊎ (c < 3329)) = omega in
+  elim cases [
+    inl high ↦
+      let z1 : c1 / 2 ^ 16 ≡ 0 = omega (e1, high, small) in
+      let m1 : bit_and 3329 (c1 / 2 ^ 16) ≡ 0 = rw z1 refl in
+      let z2 : c2 / 2 ^ 16 ≡ 0 = omega (e1, e2, m1, high, small) in
+      let m2 : bit_and 3329 (c2 / 2 ^ 16) ≡ 0 = rw z2 refl in
+      omega (e1, e2, e3, m1, m2, high, small)
+  | inr rest ↦ elim rest [
+      inl mid ↦
+        let z1 : c1 / 2 ^ 16 ≡ 65535 = omega (e1, mid.0, mid.1) in
+        let m1 : bit_and 3329 (c1 / 2 ^ 16) ≡ 3329 = rw z1 refl in
+        let z2 : c2 / 2 ^ 16 ≡ 0 = omega (e1, e2, m1, mid.0, mid.1) in
+        let m2 : bit_and 3329 (c2 / 2 ^ 16) ≡ 0 = rw z2 refl in
+        omega (e1, e2, e3, m1, m2, mid.0, mid.1)
+    | inr low ↦
+        let z1 : c1 / 2 ^ 16 ≡ 65535 = omega (e1, low) in
+        let m1 : bit_and 3329 (c1 / 2 ^ 16) ≡ 3329 = rw z1 refl in
+        let z2 : c2 / 2 ^ 16 ≡ 65535 = omega (e1, e2, m1, low) in
+        let m2 : bit_and 3329 (c2 / 2 ^ 16) ≡ 3329 = rw z2 refl in
+        omega (e1, e2, e3, m1, m2, low)
+    ]
+  ]
+
+pub ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-loop-i-preserved {𝓁} :
+  ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-loop-i-preserved-goal {𝓁}
+ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let pa = known.loop-i.pa_src in
+  let dst = known.loop-i.pe_dst-c in
+  let P0 = known.args.pa_src.old in
+  let D0 = known.args.pe_dst.old.c in
+  let G : ℕ → ℕ = λ v. mul_q v 169 in
+  let T = poly_add D0 (poly_scalar_mul P0 169) in
+  let p = known.element-pa_src.value in
+  let d = known.element-pe_dst-c.value in
+  let c3 = known.wrapping_add-c-2.result in
+  let p_at : get_or P0 i 0 ≡ p = get_or-of-at P0 i p (inv.7 i p (omega) known.element-pa_src.is) in
+  let d_at : get_or D0 i 0 ≡ d = get_or-of-at D0 i d (inv.6 i d (omega) known.element-pe_dst-c.is) in
+  let inv_is : known.inv.result ≡ (p * 3327) % 65536 =
+    known.inv.is ∙ bit_and-two-pow-sub-one 16 known.wrapping_mul.result ∙ ap (λ v. v % 65536) known.wrapping_mul.ensures.value ∙ omega in
+  let sum_is : known.c-2.result ≡ d + known.a.result = known.c-2.is ∙ ap (λ v. v + known.a.result) known.c.is in
+  let reduced3 : c3 ≡ known.c-2.result % 3329 =
+    reduce3 known.c-2.result known.wrapping_sub-c.result known.wrapping_add-c.result c3 (omega known.prove-2)
+      known.wrapping_sub-c.ensures.value known.wrapping_add-c.ensures.value known.wrapping_add-c-2.ensures.value in
+  let value : c3 ≡ add_q d (mul_q p 169) =
+    reduced3 ∙ ap (λ v. v % 3329) sum_is ∙ mont-step p known.inv.result known.a.result d inv_is known.a.is in
+  let lenD : i < length D0 = omega (known.loop-i-test.is, known.ranges.pe_dst-c-length) in
+  let lenP : i < length (map G P0) = omega (known.loop-i-test.is, known.ranges.pa_src-length, length-map P0 G) in
+  let here : c3 ≡ get_or T i 0 =
+    value ∙ ap (λ v. add_q v (mul_q p 169)) (sym d_at) ∙ ap (λ v. add_q (get_or D0 i 0) (G v)) (sym p_at)
+      ∙ ap (add_q (get_or D0 i 0)) (sym (get_or-map_of_lt P0 0 0 i G (omega (known.loop-i-test.is, known.ranges.pa_src-length))))
+      ∙ sym (zip_with-at add_q D0 (map G P0) i lenD lenP) in
+  let c3_ok : c3 < 3329 = rw reduced3 (mod-lt known.c-2.result (omega)) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  rw n_is
+    ( grind (inv.0, lengths)
+    , acc_le-set0 pa 4 i inv.1
+    , zero_below-set pa i inv.2
+    , reduced-set dst i c3 inv.3 c3_ok
+    , grind (inv.4, lengths)
+    , agrees-set dst T i c3 inv.5 here
+    , same_from-set dst D0 i c3 inv.6
+    , same_from-set pa P0 i 0 inv.7
+    )
+
+pub ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-clause-added {𝓁} :
+  ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-clause-added-goal {𝓁}
+ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-clause-added known =
+  let inv = known.loop-i.invariant in
+  let P0 = known.args.pa_src.old in
+  let D0 = known.args.pe_dst.old.c in
+  let G : ℕ → ℕ = λ v. mul_q v 169 in
+  let T = poly_add D0 (poly_scalar_mul P0 169) in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let agree : agrees_below known.loop-i.pe_dst-c T 256 = subst (λ n. agrees_below known.loop-i.pe_dst-c T n) all_i inv.5 in
+  let lenT : length T ≡ 256 =
+    zip_with-length add_q D0 (map G P0) (known.ranges.pe_dst-c-length ∙ sym (length-map P0 G ∙ known.ranges.pa_src-length))
+      ∙ known.ranges.pe_dst-c-length in
+  ap (λ q. q.c) known.end-pe_dst ∙ agrees-all known.loop-i.pe_dst-c T 256 agree inv.4 lenT

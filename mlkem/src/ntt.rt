@@ -407,6 +407,7 @@ fn montgomery_reduce_and_add_poly_element_accumulator_to_poly_element(
 )
     requires { specs.acc_le pa_src.old 4 }
     ensures { specs.acc_le pa_src.new 0 }
+    ensures added { pe_dst.new.c ≡ fips.poly_add pe_dst.old.c (fips.poly_scalar_mul pa_src.old specs.R_INV) }
 {
     for i in 0usize..MLWE_POLYNOMIAL_COEFFICIENTS {
         let mut a: u32 = pa_src[i];

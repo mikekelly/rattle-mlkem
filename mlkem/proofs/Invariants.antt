@@ -14,7 +14,7 @@ from Rattle.mlkem.crate.given use
 from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
     layer_rest, reduced, reduced_below, same_from, zero_below, zeta_at
-from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q
+from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q, poly_add, poly_scalar_mul
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count
 from RattleGenerated.Prelude use ℕ, ◌/◌
@@ -101,12 +101,15 @@ ntt-poly_element_mul_and_accumulate = record {
     × acc_adds_below now.args.pa_dst.old now.pa_dst.old (MultiplyNTTs now.pe_src1.now.c now.pe_src2.now.c) (2 * now.i);
 }
 
--- Entries before i are reduced into pe_dst and zeroed; the rest are as on entry.
+-- Entries before i are reduced into pe_dst (dst + acc · R⁻¹ in ℤ_q) and zeroed; the rest are as on
+-- entry.
 abbrev pub ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element {𝓁} :
   ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-given {𝓁, _}
 ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element = record {
   loop-i = λ now. (length now.pa_src.old ≡ 256) × acc_le now.pa_src.old 4 × zero_below now.pa_src.old now.i
-    × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+    × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256)
+    × agrees_below now.pe_dst.old.c (poly_add now.args.pe_dst.old.c (poly_scalar_mul now.args.pa_src.old 169)) now.i
+    × same_from now.pe_dst.old.c now.args.pe_dst.old.c now.i × same_from now.pa_src.old now.args.pa_src.old now.i;
 }
 
 -- The bits of the first i coefficients are in the output or the accumulator, which is never full.
