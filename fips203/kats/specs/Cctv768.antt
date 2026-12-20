@@ -19,7 +19,7 @@ from Rattle.kats.specs.Joins use
     Decaps-law, Decaps_KeyCheck-law, Decaps_internal-law, Decaps_internal_parts, Decaps_parts,
     Encaps-law, Encaps_internal-law, Encaps_internal_parts, Encaps_parts, Encrypt-law,
     Encrypt_parts, H-law, J-law, absorb-split, absorb_step, sponge_P, squeeze_32
-from Rattle.fips202.specs.Fips202 use b as keccak_b, hashSuffix, blocks, indices, of_fn, xofSuffix
+from Rattle.fips202.specs.Fips202 use b as keccak_b, blocks, hashSuffix, indices, of_fn, xofSuffix
 
 
 -- A k × k matrix from its encoding (ByteEncode₁₂ of A[0][0], A[0][1], …, row after row, as CCTV

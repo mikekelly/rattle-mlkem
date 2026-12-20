@@ -171,32 +171,32 @@ vec_add n v w = of_fn n (λ i. poly_add (vec_at v i) (vec_at w i))
 abbrev pub transpose : ℕ → PolyMatrix → PolyMatrix
 transpose n A = of_fn n (λ i. of_fn n (λ j. mat_at A j i))
 
--- §4.1: the cryptographic functions (equations 4.1 to 4.5).
+-- §4.1: the cryptographic functions.
 
--- H(s) = SHA3-256(s) (4.4).
+-- H(s) = SHA3-256(s).
 unfoldable pub H : List ℕ → List ℕ
 H s = sha3_256 s
 
--- J(s) = SHAKE256(s, 8 · 32) (4.4).
+-- J(s) = SHAKE256(s, 8 · 32).
 unfoldable pub J : List ℕ → List ℕ
 J s = shake256 s 32
 
--- G(c) = SHA3-512(c), split into two 32-byte halves (4.5).
+-- G(c) = SHA3-512(c), split into two 32-byte halves.
 unfoldable pub G : List ℕ → List ℕ × List ℕ
 G s =
     let hash = sha3_512 s in
     (slice hash 0 32, slice hash 32 32)
 
--- PRF_η(s, b) = SHAKE256(s ‖ b, 8 · 64 · η) (4.3).
+-- PRF_η(s, b) = SHAKE256(s ‖ b, 8 · 64 · η).
 unfoldable pub PRF : ℕ → List ℕ → ℕ → List ℕ
 PRF η s b = shake256 (s ++ [ b ]) (64 * η)
 
--- XOF = SHAKE128, with FIPS 203's Init, Absorb and Squeeze (4.1, 4.2), as Lean's incremental
--- sponge (Spec/SHA3/XOF.lean) gives them. FIPS 202 has no incremental sponge, so this one
--- is built from the twin's: `SPONGE_absorb` (Algorithm 8, steps 1 to 6) and the
+-- XOF = SHAKE128, with FIPS 203's Init, Absorb and Squeeze, as Lean's incremental sponge
+-- (Spec/SHA3/XOF.lean) gives them. FIPS 202 has no incremental sponge, so this one is built from
+-- the FIPS 202 twin's parts: `SPONGE_absorb` (FIPS 202's Algorithm 8, steps 1 to 6) and the
 -- permutation. Lean's state has S, the permutation's state; Z, the bits squeezed before S's
--- own block; and x, how many bits have been returned. Bits Z ‖ Trunc_r(S) are the output
--- so far, so S's block is ready to read before it is permuted, as in Algorithm 8's step 8.
+-- own block; and x, how many bits have been returned. Bits Z ‖ Trunc_r(S) are the output so
+-- far, so S's block is read before it is permuted, as in step 8 of FIPS 202's Algorithm 8.
 abbrev pub XOF_r : ℕ
 XOF_r = keccak_b - 256
 
@@ -253,7 +253,7 @@ unfoldable pub BytesToBits : List ℕ → List Bool
 BytesToBits [] = []
 BytesToBits (x ∷ B) = of_fn 8 (λ j. test_bit x j) ++ BytesToBits B
 
--- Compress_d(x) = ⌈(2^d / q) · x⌋ mod 2^d (4.7), and Decompress_d(y) = ⌈(q / 2^d) · y⌋ (4.8),
+-- Compress_d(x) = ⌈(2^d / q) · x⌋ mod 2^d, and Decompress_d(y) = ⌈(q / 2^d) · y⌋,
 -- for 1 ≤ d < 12. ⌈a / c⌋ = ⌊a / c + 1/2⌋ is (2a + c) / (2c), on naturals: Lean's
 -- `Nat.rat_round_div` (Spec/Round.lean) proves the two equal. Lean's result is cast into
 -- ZMod (m d), or into ZMod q: so the twin reduces it mod m(d), or mod q.

@@ -18,7 +18,7 @@ from Rattle.kats.specs.Joins use
     Encaps-law, Encaps_internal-law, Encaps_internal_parts, Encaps_parts, Encrypt-law,
     Encrypt_parts, H-law, J-law, KeyGen-law, KeyGen-law-tape, KeyGen_internal-law,
     KeyGen_internal_parts, KeyGen_parts, absorb-split, absorb_step, sponge_P, squeeze_32
-from Rattle.fips202.specs.Fips202 use b as keccak_b, hashSuffix, blocks, xofSuffix
+from Rattle.fips202.specs.Fips202 use b as keccak_b, blocks, hashSuffix, xofSuffix
 
 -- ML-KEM-keyGen-FIPS203 tcId 26: ρ, the end of ek, is the first half of G(d ‖ 3)
 pub kat-acvp768-26-rho : (G ([ 102, 47, 153, 29, 68, 200, 77, 37, 128, 221, 137, 57, 57, 104, 236, 45, 221, 51, 185, 5, 25, 92, 53, 150, 236, 82, 147, 205, 113, 79, 120, 203 ] ++ [ 3 ])).0 ≡ [ 198, 193, 51, 141, 152, 168, 76, 98, 149, 176, 233, 61, 255, 78, 32, 231, 71, 113, 19, 11, 212, 190, 121, 49, 100, 153, 46, 27, 81, 228, 108, 7 ]

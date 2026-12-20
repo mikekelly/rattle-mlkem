@@ -17,7 +17,7 @@ Sources (testdata/SOURCES.md):
 
 Each declaration holds within AnTT's default limit of 50,000,000 steps. A whole K-PKE.KeyGen
 or K-PKE.Encrypt runs k² SampleNTTs, about three permutations of KECCAK-f each, and H(ek) and
-J(z ‖ c) absorb 9 to 13 blocks: those do not fit, so the functions that run them are cut where
+J(z ‖ c) absorb 9 to 12 blocks: those do not fit, so the functions that run them are cut where
 they hash and sample, and joined (Joins.antt says how). The values at the cuts are computed here
 in Python (`ref_*`: a reference ML-KEM and Keccak on hashlib), and AnTT checks each.
 """
@@ -50,7 +50,7 @@ IMPORTS = [
     ("std.List", ["List", "[]", "foldl", "map", "◌++◌", "◌∷◌"]),
     ("std.Option", ["none", "some"]),
     ("std.Path", ["ap", "refl", "◌∙◌", "◌≡◌"]),
-    (TWIN, ["ByteDecode", "ByteEncode", "Decaps", "Decaps_KeyCheck", "Decaps_internal", "Encaps",
+    (TWIN, ["BitsToBytes", "ByteDecode", "ByteEncode", "BytesToBits", "Decaps", "Decaps_KeyCheck", "Decaps_internal", "Encaps",
             "Encaps_KeyCheck", "Encaps_internal", "G", "H", "J", "K_PKE_Decrypt", "K_PKE_Encrypt",
             "K_PKE_KeyGen", "KeyGen", "KeyGen_internal", "MulVectorNTT", "ML_KEM_768", "ML_KEM_1024",
             "NTT", "NTTInv", "PRF", "PolyMatrix", "PolyVector", "SampleMatrix", "SampleNTT",
@@ -63,8 +63,8 @@ IMPORTS = [
              "Encrypt-law", "Encrypt_parts", "H-law", "J-law", "KeyGen-law", "KeyGen-law-tape",
              "KeyGen_internal-law", "KeyGen_internal_parts", "KeyGen_parts", "absorb-split", "absorb_step",
              "sponge_P", "squeeze_32"]),
-    ("Rattle.fips202.specs.Fips202", ["b as keccak_b", "hashSuffix", "blocks", "indices", "of_fn",
-                                      "xofSuffix"]),
+    ("Rattle.fips202.specs.Fips202", ["b as keccak_b", "bitsToBytes", "blocks", "bytesToBits",
+                                      "hashSuffix", "indices", "of_fn", "xofSuffix"]),
 ]
 
 MATRIX_HELPERS = """
@@ -302,9 +302,10 @@ class Module:
         body = "\n".join(self.lines)
         if "mat_decode" in body or "mat_encode" in body:
             body = MATRIX_HELPERS + "\n" + body
+        code = "\n".join(line for line in body.split("\n") if not line.startswith("--"))
         imports = []
         for module, names in IMPORTS:
-            used = [n for n in names if uses(body, n)]
+            used = [n for n in names if uses(code, n)]
             if used:
                 line = f"from {module} use"
                 if len(line) + 2 + len(", ".join(used)) <= 100:
@@ -773,9 +774,23 @@ def wycheproof_768():
     return mod
 
 
+def round_trips():
+    """BitsToBytes(BytesToBits(B)) = B. (That the twin's Algorithms 3 and 4 equal the FIPS 202
+    twin's is proved for all inputs, in fips203/specs/Conversions.antt.)"""
+    mod = Module("RoundTrips", "every byte value, and byte strings of CCTV's intermediate values for ML-KEM-768")
+    v = cctv.intermediate("intermediate-ML-KEM-768.txt")
+    cases = [("every-byte", "every byte value, 0 to 255", list(range(256))),
+             ("rho-0-0", "CCTV's ρ ‖ 0 ‖ 0, SampleNTT's input", list(v["ρ"]["hex"]) + [0, 0]),
+             ("A00", "CCTV's ByteEncode₁₂(A[0, 0]), 384 bytes", list(v["A"]["hex"][:384]))]
+    for tag, what, data in cases:
+        mod.theorem(f"BitsToBytes-BytesToBits-{tag}", f"BitsToBytes(BytesToBits(B)) = B on {what}",
+                    f"BitsToBytes (BytesToBits {antt_list(data)}) ≡ {antt_list(data)}")
+    return mod
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    names = [m.write() for m in (cctv_768(), cctv_modulus_768(), acvp(768), acvp(1024), wycheproof_768())]
+    names = [m.write() for m in (round_trips(), cctv_768(), cctv_modulus_768(), acvp(768), acvp(1024), wycheproof_768())]
     with open(os.path.join(OUT, "Lib.antt"), "w") as f:
         f.write("".join(f"pub mod {name}\n" for name in ["Joins"] + names))
 

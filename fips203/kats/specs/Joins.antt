@@ -1,9 +1,9 @@
 -- Whole functions of the twin, cut where they hash and sample.
 --
 -- A whole K-PKE.KeyGen or K-PKE.Encrypt runs k² SampleNTTs, each some three permutations of
--- KECCAK-f, and H(ek) absorbs ek in 9 (ML-KEM-768) or 12 (ML-KEM-1024) blocks. None fits AnTT's
--- limit of 50,000,000 steps for one declaration. So a test of one is cut in pieces, each proved
--- by `refl` within the limit, and joined:
+-- KECCAK-f, and H(ek) and J(z ‖ c) absorb 9 (ML-KEM-768) or 12 (ML-KEM-1024) blocks, a
+-- permutation each. None fits AnTT's limit of 50,000,000 steps for one declaration. So a test
+-- of one is cut in pieces, each proved by `refl` within the limit, and joined:
 --
 -- 1. A law, proved here once for any arguments: the function equals `…_parts` applied to its
 --    costly calls (G, H, SampleMatrix, SampleVector, SamplePolyCBD, K-PKE.KeyGen, …).

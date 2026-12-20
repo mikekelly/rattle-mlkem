@@ -1,0 +1,88 @@
+-- The twin's Algorithms 3 and 4 (BitsToBytes, BytesToBits) equal the FIPS 202 twin's
+-- `bitsToBytes` and `bytesToBits`, on every input. Those transliterate Lean's `Spec.bitsToBytes`
+-- and `Spec.bytesToBits`, which Lean's ML-KEM specification names BitsToBytes and BytesToBits;
+-- the twin's own read the bits in order, at a cost linear in their number (docs/SPEC-REVIEW.md,
+-- departure 4). The hashing functions use the FIPS 202 twin's, so these lemmas also join the two
+-- where a proof needs it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from native.Bits use test_bit
+from native.List use drop, drop-drop, get_or, get_or-drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.fips202.specs.Fips202 use bitsToBytes, byte_at, bytesToBits, indices, of_fn
+from Rattle.fips203.specs.Fips203 use BitsToBytes, BitsToBytes_i, BytesToBits, bits_value
+
+-- Bit i of byte string B, as bytesToBits reads it.
+abbrev bit_of : List ℕ → ℕ → Bool
+bit_of B i = test_bit (get_or B (i / 8) 0) (i % 8)
+
+-- Bits 8 on of x ∷ B are the bits of B.
+shift8 : (x : ℕ) (B : List ℕ) (k m : ℕ) →
+    map (bit_of (x ∷ B)) (indices (k + 8) m) ≡ map (bit_of B) (indices k m)
+shift8 x B k zero = refl
+shift8 x B k (suc m) =
+    let e1 : (k + 8) / 8 ≡ suc (k / 8) = omega in
+    let e2 : (k + 8) % 8 ≡ k % 8 = omega in
+    let hd : bit_of (x ∷ B) (k + 8) ≡ bit_of B k = λ t. test_bit (get_or (x ∷ B) (e1 t) 0) (e2 t) in
+    let e : suc (k + 8) ≡ suc k + 8 = omega in
+    let tl : map (bit_of (x ∷ B)) (indices (suc (k + 8)) m) ≡ map (bit_of B) (indices (suc k) m) =
+      ap (λ n. map (bit_of (x ∷ B)) (indices n m)) e ∙ shift8 x B (suc k) m in
+    λ t. hd t ∷ tl t
+
+-- bytesToBits of x ∷ B is x's eight bits, then bytesToBits B.
+bytesToBits-cons : (x : ℕ) (B : List ℕ) → bytesToBits (x ∷ B) ≡ of_fn 8 (λ j. test_bit x j) ++ bytesToBits B
+bytesToBits-cons x B =
+    let e : 8 * length (x ∷ B) ≡ suc (suc (suc (suc (suc (suc (suc (suc (8 * length B)))))))) = omega in
+    ap (λ n. map (bit_of (x ∷ B)) (indices 0 n)) e
+      ∙ ap (λ r. of_fn 8 (λ j. test_bit x j) ++ r) (shift8 x B 0 (8 * length B))
+
+pub BytesToBits-eq : (B : List ℕ) → BytesToBits B ≡ bytesToBits B
+unfolding BytesToBits
+BytesToBits-eq [] = refl
+BytesToBits-eq (x ∷ B) = ap (λ r. of_fn 8 (λ j. test_bit x j) ++ r) (BytesToBits-eq B) ∙ sym (bytesToBits-cons x B)
+
+-- A bit as 0 or 1, scaled.
+cond-scale : (b : Bool) (m : ℕ) → cond b m 0 ≡ m * cond b 1 0
+cond-scale true m = omega
+cond-scale false m = omega
+
+-- Byte i read by Horner's rule (bits_value) and by FIPS 202's sum (byte_at): one number.
+horner-sum : (c0 c1 c2 c3 c4 c5 c6 c7 : Bool) →
+    cond c0 1 0 + 2 * (cond c1 1 0 + 2 * (cond c2 1 0 + 2 * (cond c3 1 0 + 2 * (cond c4 1 0
+      + 2 * (cond c5 1 0 + 2 * (cond c6 1 0 + 2 * (cond c7 1 0 + 2 * 0)))))))
+    ≡ ((((((((0 + cond c0 1 0) + cond c1 2 0) + cond c2 4 0) + cond c3 8 0) + cond c4 16 0)
+      + cond c5 32 0) + cond c6 64 0) + cond c7 128 0)
+horner-sum c0 c1 c2 c3 c4 c5 c6 c7 =
+    rw (cond-scale c1 2, cond-scale c2 4, cond-scale c3 8, cond-scale c4 16, cond-scale c5 32,
+        cond-scale c6 64, cond-scale c7 128) omega
+
+-- The byte that BitsToBytes reads from the bits after 8k is byte_at's byte k.
+byte-eq : (X : List Bool) (k : ℕ) → bits_value 8 0 (drop (8 * k) X) ≡ byte_at X k
+byte-eq X k =
+    (λ t. horner-lhs (get_or-drop (8 * k) X 0 false t) (get_or-drop (8 * k) X 1 false t)
+            (get_or-drop (8 * k) X 2 false t) (get_or-drop (8 * k) X 3 false t)
+            (get_or-drop (8 * k) X 4 false t) (get_or-drop (8 * k) X 5 false t)
+            (get_or-drop (8 * k) X 6 false t) (get_or-drop (8 * k) X 7 false t))
+      ∙ horner-sum (get_or X (8 * k + 0) false) (get_or X (8 * k + 1) false) (get_or X (8 * k + 2) false)
+          (get_or X (8 * k + 3) false) (get_or X (8 * k + 4) false) (get_or X (8 * k + 5) false)
+          (get_or X (8 * k + 6) false) (get_or X (8 * k + 7) false)
+  where
+    horner-lhs : Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → ℕ
+    horner-lhs c0 c1 c2 c3 c4 c5 c6 c7 =
+        cond c0 1 0 + 2 * (cond c1 1 0 + 2 * (cond c2 1 0 + 2 * (cond c3 1 0 + 2 * (cond c4 1 0
+          + 2 * (cond c5 1 0 + 2 * (cond c6 1 0 + 2 * (cond c7 1 0 + 2 * 0)))))))
+
+-- BitsToBytes_i reads n bytes from bit 8k on as bitsToBytes reads bytes k to k + n − 1.
+bytes-from : (n k : ℕ) (X : List Bool) → BitsToBytes_i n (drop (8 * k) X) ≡ map (byte_at X) (indices k n)
+bytes-from zero k X = refl
+bytes-from (suc n) k X =
+    let e : 8 * k + 8 ≡ 8 * suc k = omega in
+    let tl : BitsToBytes_i n (drop 8 (drop (8 * k) X)) ≡ map (byte_at X) (indices (suc k) n) =
+      ap (BitsToBytes_i n) (drop-drop 8 (8 * k) X ∙ ap (λ m. drop m X) e) ∙ bytes-from n (suc k) X in
+    λ t. byte-eq X k t ∷ tl t
+
+pub BitsToBytes-eq : (X : List Bool) → BitsToBytes X ≡ bitsToBytes X
+unfolding BitsToBytes
+BitsToBytes-eq X = bytes-from (length X / 8) 0 X
