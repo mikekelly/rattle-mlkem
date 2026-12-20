@@ -1,0 +1,3 @@
+//! Known-answer tests of the FIPS 203 twin, as theorems in `specs/` that a build checks.
+
+#![targets("x86_64-linux")]

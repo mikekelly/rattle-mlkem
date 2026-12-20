@@ -1,0 +1,66 @@
+-- Whole K-PKE.KeyGen and K-PKE.Encrypt, cut where they hash and sample.
+--
+-- A whole K-PKE.KeyGen or K-PKE.Encrypt runs k² SampleNTTs, each some three permutations of
+-- KECCAK-f, and so does not fit AnTT's limit of 50,000,000 steps for one declaration. So a
+-- test of one is cut in pieces, each proved by `refl` within the limit, and joined:
+--
+-- 1. A law, proved once here for any arguments: the function equals `…_parts` applied to its
+--    calls of G, SampleMatrix, SampleVector and SamplePolyCBD. `…_parts` is the rest of its
+--    body, word for word, and the kernel checks that the two agree.
+-- 2. For a vector, one theorem for each of those calls, with the value written out.
+-- 3. One theorem that `…_parts`, on those values, gives the vector's answer.
+-- 4. The join: the law, then a path that replaces each call by its value (by the theorems of
+--    2), then 3. Nothing is computed in it.
+--
+-- So each joined theorem is a statement about the twin's own K_PKE_KeyGen or K_PKE_Encrypt.
+-- The values in 2 come from anywhere (tools/antt_kats_203.py computes them in Python), since
+-- AnTT checks each.
+
+from Prim.Native.Nat use ℕ, ◌*◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+from Rattle.fips203.specs.Fips203 use
+    ByteDecode, ByteEncode, G, K_PKE_Encrypt, K_PKE_KeyGen, MulVectorNTT, NTTInv, PRF, ParameterSet,
+    PolyMatrix, PolyVector, Polynomial, SampleMatrix, SamplePolyCBD, SampleVector, dᵤ, dᵥ,
+    innerProductNTT, k, poly_Compress, poly_Decompress, poly_add, slice, transpose, vec_ByteDecode,
+    vec_ByteEncode, vec_Compress, vec_NTT, vec_NTTInv, vec_add, η₁, η₂
+
+-- Algorithm 13, steps 16 to 20, given (ρ, σ) = G(d ‖ k), Â, and the results of steps 8–11
+-- and 12–15 (each a vector and the next N).
+unfoldable pub KeyGen_parts : ParameterSet → List ℕ × List ℕ → PolyMatrix → PolyVector × ℕ → PolyVector × ℕ → List ℕ × List ℕ
+KeyGen_parts p ρσ A_hat sN eN =
+    let s_hat = vec_NTT sN.0 in
+    let e_hat = vec_NTT eN.0 in
+    let t_hat = vec_add (k p) (MulVectorNTT (k p) A_hat s_hat) e_hat in
+    let ekPKE = vec_ByteEncode 12 t_hat ++ ρσ.0 in
+    let dkPKE = vec_ByteEncode 12 s_hat in
+    (ekPKE, dkPKE)
+
+pub KeyGen-law : (p : ParameterSet) (d : List ℕ) →
+    K_PKE_KeyGen p d ≡
+      KeyGen_parts p (G (d ++ [ k p ])) (SampleMatrix (k p) (G (d ++ [ k p ])).0)
+        (SampleVector (k p) (η₁ p) (G (d ++ [ k p ])).1 0)
+        (SampleVector (k p) (η₁ p) (G (d ++ [ k p ])).1 (SampleVector (k p) (η₁ p) (G (d ++ [ k p ])).1 0).1)
+unfolding K_PKE_KeyGen KeyGen_parts
+KeyGen-law p d = refl
+
+-- Algorithm 14, steps 2, 18 to 24, given Â, the results of steps 9–12 and 13–16, and e₂.
+unfoldable pub Encrypt_parts : ParameterSet → List ℕ → List ℕ → PolyMatrix → PolyVector × ℕ → PolyVector × ℕ → Polynomial → List ℕ
+Encrypt_parts p ekPKE msg A_hat yN e₁N e₂ =
+    let t_hat = vec_ByteDecode (k p) 12 (slice ekPKE 0 (384 * k p)) in
+    let y_hat = vec_NTT yN.0 in
+    let u = vec_add (k p) (vec_NTTInv (MulVectorNTT (k p) (transpose (k p) A_hat) y_hat)) e₁N.0 in
+    let μ = poly_Decompress 1 (ByteDecode 1 msg) in
+    let v = poly_add (poly_add (NTTInv (innerProductNTT (k p) t_hat y_hat)) e₂) μ in
+    let c₁ = vec_ByteEncode (dᵤ p) (vec_Compress (dᵤ p) u) in
+    let c₂ = ByteEncode (dᵥ p) (poly_Compress (dᵥ p) v) in
+    c₁ ++ c₂
+
+pub Encrypt-law : (p : ParameterSet) (ekPKE msg r : List ℕ) →
+    K_PKE_Encrypt p ekPKE msg r ≡
+      Encrypt_parts p ekPKE msg (SampleMatrix (k p) (slice ekPKE (384 * k p) 32))
+        (SampleVector (k p) (η₁ p) r 0)
+        (SampleVector (k p) η₂ r (SampleVector (k p) (η₁ p) r 0).1)
+        (SamplePolyCBD η₂ (PRF η₂ r (SampleVector (k p) η₂ r (SampleVector (k p) (η₁ p) r 0).1).1))
+unfolding K_PKE_Encrypt Encrypt_parts
+Encrypt-law p ekPKE msg r = refl

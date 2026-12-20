@@ -1,0 +1,4 @@
+//! FIPS 203 (ML-KEM) as a specification. This crate has no code: its `specs/` hold the twin
+//! that the functional contracts of the ML-KEM port cite, as `Rattle.fips203.specs.Fips203`.
+
+#![targets("x86_64-linux")]

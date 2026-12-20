@@ -1,0 +1,607 @@
+-- FIPS 203: the Module-Lattice-Based Key-Encapsulation Mechanism Standard (ML-KEM).
+--
+-- This is the specification that the functional contracts in this repository cite. It is a
+-- transliteration of SymCrypt's Lean specification, SymCRust/lean/Spec/MLKEM/Spec.lean, with
+-- the helpers that it takes from Spec/Defs.lean, Spec/NatBit.lean, Spec/Round.lean and
+-- Spec/SHA3/XOF.lean, on the feature/verifiedcrypto branch at commit c2e575a (Copyright (c)
+-- Microsoft Corporation, MIT licence; see NOTICE), reviewed line by line against FIPS 203
+-- (August 2024). Section and algorithm numbers are FIPS 203's. docs/SPEC-REVIEW.md lists
+-- every place where it departs from the Lean text, and why.
+--
+-- It is generic over the parameter set, as Lean's is: ML-KEM-768 and ML-KEM-1024 are
+-- `ML_KEM_768` and `ML_KEM_1024`.
+--
+-- Conventions:
+-- - A byte is a ℕ below 256, a byte array is `List ℕ`, and a bit array is `List Bool`, the
+--   bit of index 0 first.
+-- - An element of ℤ_m is a ℕ, read mod m: every function reads its inputs mod m where Lean
+--   reads `.val` or computes in `ZMod m`, and returns them reduced below m. So on any list
+--   of numbers it gives the result that Lean's gives on their residues.
+-- - A polynomial (of R_q or T_q, or over ℤ_m) is a `List ℕ` of 256 coefficients, a vector
+--   of polynomials is a `List` of k of them, and a matrix `A` is read `A[i][j]`, k lists
+--   (i) of k polynomials (j). Lengths are not in the types: each function gives Lean's
+--   result for inputs of the lengths that Lean's types enforce.
+-- - Every loop is a recursion. A loop over `[a : b]` (step 1) recurs b − a times, with the
+--   index as an argument. A loop over a range with another step recurs while its index is
+--   in the range, with a count of steps left that always suffices, as Lean's own ranges do.
+--   The state that a loop changes is an argument, and its result.
+-- - The SHA-3 functions are those of the FIPS 202 twin, Rattle.fips202.specs.Fips202.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bits use test_bit
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], foldl, map, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from Rattle.fips202.specs.Fips202 use
+    KECCAK_f, KECCAK_p, SHA3_256, SHA3_512, SHAKE256, SPONGE_absorb, Trunc, b as keccak_b,
+    bitsToBytes, bytesToBits, indices, of_fn,
+    pad10*1, sha3_256, sha3_512, shake256, xofSuffix
+
+-- Helpers in place of Lean's vector operations.
+
+-- v[off : off + len], Lean's `slice v off len`, for off + len below the length of v.
+abbrev pub slice {ℓ} : {A : Type ℓ} → List A → ℕ → ℕ → List A
+slice v off len = take len (drop off v)
+
+-- Lean's `Vector.zipWith`, on lists of one length.
+abbrev pub zip_with : (ℕ → ℕ → ℕ) → List ℕ → List ℕ → List ℕ
+zip_with f (x ∷ xs) (y ∷ ys) = f x y ∷ zip_with f xs ys
+zip_with f [] ys = []
+zip_with f (x ∷ xs) [] = []
+
+-- Lean's `Vector.flatten`: the arrays one after another.
+abbrev pub concat : List (List ℕ) → List ℕ
+concat [] = []
+concat (x ∷ xs) = x ++ concat xs
+
+-- Σ_{j < n} b[off + j] · 2^j: the number whose bits, from the least significant, are those
+-- of b from index off on (Lean's `Fin.foldl` and `∑` over a bit string).
+abbrev pub bits_value : ℕ → ℕ → List Bool → ℕ
+bits_value zero off b = 0
+bits_value (suc n) off b = cond (get_or b off false) 1 0 + 2 * bits_value n (suc off) b
+
+-- Byte arrays are equal (Lean's decidable `=` on `𝔹 n`).
+abbrev pub bytes_eq : List ℕ → List ℕ → Bool
+bytes_eq [] [] = true
+bytes_eq (x ∷ xs) (y ∷ ys) = eqb x y && bytes_eq xs ys
+bytes_eq [] (y ∷ ys) = false
+bytes_eq (x ∷ xs) [] = false
+
+-- §2.4 and §8: constants and parameters (Table 2).
+
+-- q = 3329, the modulus.
+abbrev pub q : ℕ
+q = 3329
+
+-- ζ = 17, a primitive 256th root of unity mod q (§4.3).
+abbrev pub ζ : ℕ
+ζ = 17
+
+-- m(d) = 2^d if d < 12, and q if d = 12 (§4.2.1).
+abbrev pub m : ℕ → ℕ
+m d = cond (ltb d 12) (2 ^ d) q
+
+-- Arithmetic in ℤ_q, on any representatives.
+abbrev pub add_q : ℕ → ℕ → ℕ
+add_q a c = (a + c) % q
+
+abbrev pub sub_q : ℕ → ℕ → ℕ
+sub_q a c = (a % q + q - c % q) % q
+
+abbrev pub mul_q : ℕ → ℕ → ℕ
+mul_q a c = (a * c) % q
+
+-- ζ^k in ℤ_q, computed (Lean's `ζ ^ k` in `ZMod q`).
+abbrev pub ζ_pow : ℕ → ℕ
+ζ_pow k = ζ ^ k % q
+
+-- The parameter sets (Table 2).
+pub data ParameterSet : Type 0 where
+  ML_KEM_512 : ParameterSet
+  ML_KEM_768 : ParameterSet
+  ML_KEM_1024 : ParameterSet
+
+-- The module rank k.
+abbrev pub k : ParameterSet → ℕ
+k ML_KEM_512 = 2
+k ML_KEM_768 = 3
+k ML_KEM_1024 = 4
+
+abbrev pub η₁ : ParameterSet → ℕ
+η₁ ML_KEM_512 = 3
+η₁ ML_KEM_768 = 2
+η₁ ML_KEM_1024 = 2
+
+abbrev pub η₂ : ℕ
+η₂ = 2
+
+abbrev pub dᵤ : ParameterSet → ℕ
+dᵤ ML_KEM_512 = 10
+dᵤ ML_KEM_768 = 10
+dᵤ ML_KEM_1024 = 11
+
+abbrev pub dᵥ : ParameterSet → ℕ
+dᵥ ML_KEM_512 = 4
+dᵥ ML_KEM_768 = 4
+dᵥ ML_KEM_1024 = 5
+
+-- §2.4.4 to §2.4.8: polynomials, vectors and matrices.
+
+abbrev pub Polynomial : Type 0
+Polynomial = List ℕ
+
+abbrev pub PolyVector : Type 0
+PolyVector = List Polynomial
+
+abbrev pub PolyMatrix : Type 0
+PolyMatrix = List (List Polynomial)
+
+abbrev pub poly_zero : Polynomial
+poly_zero = replicate 256 0
+
+-- Lean's `Polynomial.add` and `Polynomial.sub`, at m = q, the only modulus at which the
+-- specification adds or subtracts.
+abbrev pub poly_add : Polynomial → Polynomial → Polynomial
+poly_add f g = zip_with add_q f g
+
+abbrev pub poly_sub : Polynomial → Polynomial → Polynomial
+poly_sub f g = zip_with sub_q f g
+
+-- Lean's `Polynomial.scalarMul`, at m = q.
+abbrev pub poly_scalar_mul : Polynomial → ℕ → Polynomial
+poly_scalar_mul f c = map (λ v. mul_q v c) f
+
+abbrev pub vec_zero : ℕ → PolyVector
+vec_zero n = replicate n poly_zero
+
+-- v[i], and A[i][j].
+abbrev pub vec_at : PolyVector → ℕ → Polynomial
+vec_at v i = get_or v i []
+
+abbrev pub mat_at : PolyMatrix → ℕ → ℕ → Polynomial
+mat_at A i j = get_or (get_or A i []) j []
+
+-- Lean's `+` on `PolyVector q k`: `Vector.ofFn fun i => v[i] + w[i]`.
+abbrev pub vec_add : ℕ → PolyVector → PolyVector → PolyVector
+vec_add n v w = of_fn n (λ i. poly_add (vec_at v i) (vec_at w i))
+
+-- `Matrix.transpose`: Aᵀ[i][j] = A[j][i].
+abbrev pub transpose : ℕ → PolyMatrix → PolyMatrix
+transpose n A = of_fn n (λ i. of_fn n (λ j. mat_at A j i))
+
+-- §4.1: the cryptographic functions (equations 4.1 to 4.5).
+
+-- H(s) = SHA3-256(s) (4.4).
+unfoldable pub H : List ℕ → List ℕ
+H s = sha3_256 s
+
+-- J(s) = SHAKE256(s, 8 · 32) (4.4).
+unfoldable pub J : List ℕ → List ℕ
+J s = shake256 s 32
+
+-- G(c) = SHA3-512(c), split into two 32-byte halves (4.5).
+unfoldable pub G : List ℕ → List ℕ × List ℕ
+G s =
+    let hash = sha3_512 s in
+    (slice hash 0 32, slice hash 32 32)
+
+-- PRF_η(s, b) = SHAKE256(s ‖ b, 8 · 64 · η) (4.3).
+unfoldable pub PRF : ℕ → List ℕ → ℕ → List ℕ
+PRF η s b = shake256 (s ++ [ b ]) (64 * η)
+
+-- XOF = SHAKE128, with FIPS 203's Init, Absorb and Squeeze (4.1, 4.2), as Lean's incremental
+-- sponge (Spec/SHA3/XOF.lean) gives them. FIPS 202 has no incremental sponge, so this one
+-- is built from the twin's: `SPONGE_absorb` (Algorithm 8, steps 1 to 6) and the
+-- permutation. Lean's state has S, the permutation's state; Z, the bits squeezed before S's
+-- own block; and x, how many bits have been returned. Bits Z ‖ Trunc_r(S) are the output
+-- so far, so S's block is ready to read before it is permuted, as in Algorithm 8's step 8.
+abbrev pub XOF_r : ℕ
+XOF_r = keccak_b - 256
+
+pub record XOF_State : Type 0 where
+  pub S : List Bool
+  pub Z : List Bool
+  pub x : ℕ
+
+-- Lean's `sponge.init`.
+abbrev pub XOF_Init : XOF_State
+XOF_Init = record { S = replicate keccak_b false; Z = []; x = 0 }
+
+-- Lean's `SHAKE128.absorb` and `sponge.absorb1`: S is the state after absorbing
+-- P = N ‖ pad10*1(r, |N|), for N = bits(B) ‖ 1111, from 0^b.
+abbrev pub XOF_Absorb : XOF_State → List ℕ → XOF_State
+XOF_Absorb s B =
+    let N = bytesToBits B ++ xofSuffix in
+    let P = N ++ pad10*1 XOF_r (length N) in
+    record s { S = SPONGE_absorb KECCAK_f XOF_r P }
+
+-- Lean's `sponge.squeeze_r`: Z = Z ‖ Trunc_r(S), and S = f(S).
+abbrev pub XOF_squeeze_r : XOF_State → XOF_State
+XOF_squeeze_r s = record s { S = KECCAK_f s.S; Z = s.Z ++ Trunc XOF_r s.S }
+
+-- Lean's `sponge.squeeze1`: d bits, bits x to x + d − 1 of Z ‖ Trunc_r(S), after squeezing
+-- blocks while |Z| + r < x + d. Lean recurs until that fails; here a count of steps bounds
+-- the recursion. d steps always suffice, since each adds r ≥ 1 bits (and x ≤ |Z| + r).
+abbrev pub XOF_squeeze1 : ℕ → XOF_State → ℕ → XOF_State × List Bool
+XOF_squeeze1 zero s d = (record s { x = s.x + d }, take d (drop s.x (s.Z ++ Trunc XOF_r s.S)))
+XOF_squeeze1 (suc n) s d =
+    cond (ltb (length s.Z + XOF_r) (s.x + d))
+      (XOF_squeeze1 n (XOF_squeeze_r s) d)
+      (record s { x = s.x + d }, take d (drop s.x (s.Z ++ Trunc XOF_r s.S)))
+
+-- Lean's `SHAKE128.squeeze`: ℓ bytes.
+abbrev pub XOF_Squeeze : XOF_State → ℕ → XOF_State × List ℕ
+XOF_Squeeze s ℓ =
+    let r = XOF_squeeze1 (8 * ℓ) s (8 * ℓ) in
+    (r.0, bitsToBytes r.1)
+
+-- §4.2.1: conversion and compression.
+
+-- Algorithm 3: BitsToBytes(b). Byte i is Σ_{j < 8} b[8i + j] · 2^j, for i below |b| / 8.
+-- (Lean's `bitsToBytes`, the twin of FIPS 202's; this one reads the bits in order.)
+abbrev pub BitsToBytes_i : ℕ → List Bool → List ℕ
+BitsToBytes_i zero b = []
+BitsToBytes_i (suc n) b = bits_value 8 0 b ∷ BitsToBytes_i n (drop 8 b)
+
+unfoldable pub BitsToBytes : List Bool → List ℕ
+BitsToBytes b = BitsToBytes_i (length b / 8) b
+
+-- Algorithm 4: BytesToBits(B). Bit 8i + j is bit j of B[i]. (Lean's `bytesToBits`.)
+unfoldable pub BytesToBits : List ℕ → List Bool
+BytesToBits [] = []
+BytesToBits (x ∷ B) = of_fn 8 (λ j. test_bit x j) ++ BytesToBits B
+
+-- Compress_d(x) = ⌈(2^d / q) · x⌋ mod 2^d (4.7), and Decompress_d(y) = ⌈(q / 2^d) · y⌋ (4.8),
+-- for 1 ≤ d < 12. ⌈a / c⌋ = ⌊a / c + 1/2⌋ is (2a + c) / (2c), on naturals: Lean's
+-- `Nat.rat_round_div` (Spec/Round.lean) proves the two equal. Lean's result is cast into
+-- ZMod (m d), or into ZMod q: so the twin reduces it mod m(d), or mod q.
+abbrev pub Compress : ℕ → ℕ → ℕ
+Compress d x = ((2 * (2 ^ d * (x % q)) + q) / (2 * q)) % m d
+
+abbrev pub Decompress : ℕ → ℕ → ℕ
+Decompress d y = ((2 * (q * (y % m d)) + 2 ^ d) / (2 * 2 ^ d)) % q
+
+abbrev pub poly_Compress : ℕ → Polynomial → Polynomial
+poly_Compress d f = map (Compress d) f
+
+abbrev pub poly_Decompress : ℕ → Polynomial → Polynomial
+poly_Decompress d f = map (Decompress d) f
+
+abbrev pub vec_Compress : ℕ → PolyVector → PolyVector
+vec_Compress d v = map (poly_Compress d) v
+
+abbrev pub vec_Decompress : ℕ → PolyVector → PolyVector
+vec_Decompress d v = map (poly_Decompress d) v
+
+-- Algorithm 5: ByteEncode_d(F), for 1 ≤ d ≤ 12. For each i, a = F[i] (mod m), and for j from 0
+-- to d − 1, b[i·d + j] = a mod 2 and a = (a − b[i·d + j]) / 2. The inner loop gives the d
+-- bits of coefficient i, which are bits i·d to i·d + d − 1 of b.
+abbrev pub ByteEncode_j : ℕ → ℕ → List Bool
+ByteEncode_j zero a = []
+ByteEncode_j (suc n) a = not (eqb (a % 2) 0) ∷ ByteEncode_j n ((a - a % 2) / 2)
+
+abbrev pub ByteEncode_i : ℕ → ℕ → ℕ → Polynomial → List Bool
+ByteEncode_i zero d i F = []
+ByteEncode_i (suc n) d i F = ByteEncode_j d (get_or F i 0 % m d) ++ ByteEncode_i n d (suc i) F
+
+unfoldable pub ByteEncode : ℕ → Polynomial → List ℕ
+ByteEncode d F = BitsToBytes (ByteEncode_i 256 d 0 F)
+
+-- Algorithm 6: ByteDecode_d(B), for 1 ≤ d ≤ 12. F[i] = Σ_{j < d} b[i·d + j] · 2^j mod m, for
+-- b = BytesToBits(B): coefficient i reads the d bits after those of coefficients 0 to i − 1.
+abbrev pub ByteDecode_i : ℕ → ℕ → List Bool → Polynomial
+ByteDecode_i zero d b = []
+ByteDecode_i (suc n) d b = bits_value d 0 b % m d ∷ ByteDecode_i n d (drop d b)
+
+unfoldable pub ByteDecode : ℕ → List ℕ → Polynomial
+ByteDecode d B = ByteDecode_i 256 d (BytesToBits B)
+
+-- Lean's `PolyVector.ByteEncode` and `PolyVector.ByteDecode` (k polynomials, 32·d bytes each).
+abbrev pub vec_ByteEncode : ℕ → PolyVector → List ℕ
+vec_ByteEncode d v = concat (map (ByteEncode d) v)
+
+abbrev pub vec_ByteDecode : ℕ → ℕ → List ℕ → PolyVector
+vec_ByteDecode n d B = of_fn n (λ i. ByteDecode d (slice B (32 * d * i) (32 * d)))
+
+-- §4.2.2: sampling.
+
+-- Algorithm 7: SampleNTT(B), for a 34-byte B. While j < 256: C = XOF.Squeeze(ctx, 3);
+-- d₁ = C[0] + 256 · (C[1] mod 16); d₂ = ⌊C[1] / 16⌋ + 16 · C[2]; if d₁ < q, â[j] = d₁ and j
+-- is incremented; then if d₂ < q and j < 256, â[j] = d₂ and j is incremented.
+-- FIPS 203 bounds the loop by no count (its Appendix B). Here a count of steps bounds the
+-- recursion: SampleNTT_fuel, so large that the bound is never met in practice. With no
+-- step left, the twin returns â as it stands.
+abbrev pub SampleNTT_loop : ℕ → XOF_State → ℕ → Polynomial → Polynomial
+SampleNTT_loop zero ctx j â = â
+SampleNTT_loop (suc n) ctx j â =
+    cond (ltb j 256)
+      (let r = XOF_Squeeze ctx 3 in
+       let C = r.1 in
+       let d₁ = get_or C 0 0 + 256 * (get_or C 1 0 % 16) in
+       let d₂ = get_or C 1 0 / 16 + 16 * get_or C 2 0 in
+       let â₁ = cond (ltb d₁ q) (set â j d₁) â in
+       let j₁ = cond (ltb d₁ q) (suc j) j in
+       let â₂ = cond (ltb d₂ q && ltb j₁ 256) (set â₁ j₁ d₂) â₁ in
+       let j₂ = cond (ltb d₂ q && ltb j₁ 256) (suc j₁) j₁ in
+       SampleNTT_loop n r.0 j₂ â₂)
+      â
+
+abbrev pub SampleNTT_fuel : ℕ
+SampleNTT_fuel = 2 ^ 64
+
+unfoldable pub SampleNTT : List ℕ → Polynomial
+SampleNTT B = SampleNTT_loop SampleNTT_fuel (XOF_Absorb XOF_Init B) 0 poly_zero
+
+-- Algorithm 8: SamplePolyCBD_η(B), for a 64η-byte B. For b = BytesToBits(B), f[i] = x − y mod q,
+-- where x = Σ_{j < η} b[2iη + j] and y = Σ_{j < η} b[2iη + η + j]: coefficient i reads the 2η
+-- bits after those of coefficients 0 to i − 1.
+abbrev pub bits_count : ℕ → List Bool → ℕ
+bits_count zero b = 0
+bits_count (suc n) b = cond (get_or b n false) 1 0 + bits_count n b
+
+abbrev pub SamplePolyCBD_i : ℕ → ℕ → List Bool → Polynomial
+SamplePolyCBD_i zero η b = []
+SamplePolyCBD_i (suc n) η b =
+    sub_q (bits_count η b) (bits_count η (drop η b)) ∷ SamplePolyCBD_i n η (drop (2 * η) b)
+
+unfoldable pub SamplePolyCBD : ℕ → List ℕ → Polynomial
+SamplePolyCBD η B = SamplePolyCBD_i 256 η (BytesToBits B)
+
+-- §4.3: the number-theoretic transform.
+
+-- BitRev₇ (Lean's `bitRev n i`, Spec/NatBit.lean): bit k of the result is bit n − 1 − k of i,
+-- for k < n.
+abbrev pub bitRev : ℕ → ℕ → ℕ
+bitRev n i = foldl (λ acc k. acc + cond (test_bit i (n - 1 - k)) (2 ^ k) 0) 0 (indices 0 n)
+
+-- Algorithm 9: NTT(f). i = 1; for len = 128, 64, …, 2 (while len > 1, halving it); for
+-- start = 0, 2·len, … below 256: zeta = ζ^BitRev₇(i), i = i + 1, and for j from start to
+-- start + len − 1: t = zeta · f̂[j + len]; f̂[j + len] = f̂[j] − t; f̂[j] = f̂[j] + t.
+abbrev pub NTT_j : ℕ → ℕ → ℕ → ℕ → Polynomial → Polynomial
+NTT_j zero zeta len j f = f
+NTT_j (suc n) zeta len j f =
+    let t = mul_q zeta (get_or f (j + len) 0) in
+    let f₁ = set f (j + len) (sub_q (get_or f j 0) t) in
+    let f₂ = set f₁ j (add_q (get_or f₁ j 0) t) in
+    NTT_j n zeta len (suc j) f₂
+
+abbrev pub NTT_start : ℕ → ℕ → ℕ → ℕ → Polynomial → ℕ × Polynomial
+NTT_start zero len start i f = (i, f)
+NTT_start (suc n) len start i f =
+    cond (ltb start 256)
+      (NTT_start n len (start + 2 * len) (suc i) (NTT_j len (ζ_pow (bitRev 7 i)) len start f))
+      (i, f)
+
+abbrev pub NTT_len : ℕ → ℕ → ℕ → Polynomial → Polynomial
+NTT_len zero len i f = f
+NTT_len (suc n) len i f =
+    cond (ltb 1 len)
+      (let r = NTT_start 256 len 0 i f in NTT_len n (len / 2) r.0 r.1)
+      f
+
+unfoldable pub NTT : Polynomial → Polynomial
+NTT f = NTT_len 128 128 1 f
+
+-- Algorithm 10: NTT⁻¹(f̂). i = 127; for len = 2, 4, …, 128 (while len < 256, doubling it);
+-- for start = 0, 2·len, … below 256: zeta = ζ^BitRev₇(i), i = i − 1, and for j from start to
+-- start + len − 1: t = f[j]; f[j] = t + f[j + len]; f[j + len] = zeta · (f[j + len] − t).
+-- Then f = f · 3303.
+abbrev pub NTTInv_j : ℕ → ℕ → ℕ → ℕ → Polynomial → Polynomial
+NTTInv_j zero zeta len j f = f
+NTTInv_j (suc n) zeta len j f =
+    let t = get_or f j 0 in
+    let f₁ = set f j (add_q t (get_or f (j + len) 0)) in
+    let f₂ = set f₁ (j + len) (mul_q zeta (sub_q (get_or f₁ (j + len) 0) t)) in
+    NTTInv_j n zeta len (suc j) f₂
+
+abbrev pub NTTInv_start : ℕ → ℕ → ℕ → ℕ → Polynomial → ℕ × Polynomial
+NTTInv_start zero len start i f = (i, f)
+NTTInv_start (suc n) len start i f =
+    cond (ltb start 256)
+      (NTTInv_start n len (start + 2 * len) (i - 1) (NTTInv_j len (ζ_pow (bitRev 7 i)) len start f))
+      (i, f)
+
+abbrev pub NTTInv_len : ℕ → ℕ → ℕ → Polynomial → Polynomial
+NTTInv_len zero len i f = f
+NTTInv_len (suc n) len i f =
+    cond (ltb len 256)
+      (let r = NTTInv_start 256 len 0 i f in NTTInv_len n (2 * len) r.0 r.1)
+      f
+
+unfoldable pub NTTInv : Polynomial → Polynomial
+NTTInv f = poly_scalar_mul (NTTInv_len 256 2 127 f) 3303
+
+-- Algorithm 12: BaseCaseMultiply(a₀, a₁, b₀, b₁, γ) = (a₀b₀ + a₁b₁γ, a₀b₁ + a₁b₀).
+abbrev pub BaseCaseMultiply : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+BaseCaseMultiply a₀ a₁ b₀ b₁ γ = ((a₀ * b₀ + a₁ * b₁ * γ) % q, (a₀ * b₁ + a₁ * b₀) % q)
+
+-- Algorithm 11: MultiplyNTTs(f̂, ĝ). For i from 0 to 127,
+-- (ĥ[2i], ĥ[2i + 1]) = BaseCaseMultiply(f̂[2i], f̂[2i + 1], ĝ[2i], ĝ[2i + 1], ζ^(2·BitRev₇(i) + 1)).
+abbrev pub MultiplyNTTs_i : ℕ → ℕ → Polynomial → Polynomial → Polynomial → Polynomial
+MultiplyNTTs_i zero i f g h = h
+MultiplyNTTs_i (suc n) i f g h =
+    let c = BaseCaseMultiply (get_or f (2 * i) 0) (get_or f (2 * i + 1) 0) (get_or g (2 * i) 0)
+              (get_or g (2 * i + 1) 0) (ζ_pow (2 * bitRev 7 i + 1)) in
+    let h₁ = set h (2 * i) c.0 in
+    let h₂ = set h₁ (2 * i + 1) c.1 in
+    MultiplyNTTs_i n (suc i) f g h₂
+
+unfoldable pub MultiplyNTTs : Polynomial → Polynomial → Polynomial
+MultiplyNTTs f g = MultiplyNTTs_i 128 0 f g poly_zero
+
+-- Linear algebra over T_q (§2.4.7, §2.4.8).
+
+abbrev pub vec_NTT : PolyVector → PolyVector
+vec_NTT v = map NTT v
+
+abbrev pub vec_NTTInv : PolyVector → PolyVector
+vec_NTTInv v = map NTTInv v
+
+-- Lean's `PolyMatrix.MulVectorNTT`, Â ∘ v̂: w = 0; for i, for j, w[i] = w[i] + MultiplyNTTs(A[i][j], v[j]).
+abbrev pub MulVectorNTT_j : ℕ → ℕ → ℕ → PolyMatrix → PolyVector → PolyVector → PolyVector
+MulVectorNTT_j zero i j A v w = w
+MulVectorNTT_j (suc n) i j A v w =
+    MulVectorNTT_j n i (suc j) A v (set w i (poly_add (vec_at w i) (MultiplyNTTs (mat_at A i j) (vec_at v j))))
+
+abbrev pub MulVectorNTT_i : ℕ → ℕ → ℕ → PolyMatrix → PolyVector → PolyVector → PolyVector
+MulVectorNTT_i zero n i A v w = w
+MulVectorNTT_i (suc c) n i A v w = MulVectorNTT_i c n (suc i) A v (MulVectorNTT_j n i 0 A v w)
+
+abbrev pub MulVectorNTT : ℕ → PolyMatrix → PolyVector → PolyVector
+MulVectorNTT n A v = MulVectorNTT_i n n 0 A v (vec_zero n)
+
+-- Lean's `PolyVector.innerProductNTT`, v̂ᵀ ∘ ŵ: a = 0; for i, a = a + MultiplyNTTs(v[i], w[i]).
+abbrev pub innerProductNTT_i : ℕ → ℕ → PolyVector → PolyVector → Polynomial → Polynomial
+innerProductNTT_i zero i v w a = a
+innerProductNTT_i (suc n) i v w a =
+    innerProductNTT_i n (suc i) v w (poly_add a (MultiplyNTTs (vec_at v i) (vec_at w i)))
+
+abbrev pub innerProductNTT : ℕ → PolyVector → PolyVector → Polynomial
+innerProductNTT n v w = innerProductNTT_i n 0 v w poly_zero
+
+-- The loops that K-PKE.KeyGen and K-PKE.Encrypt share.
+
+-- Â[i][j] = SampleNTT(ρ ‖ j ‖ i), for i and j below k: the result of Algorithm 13's steps 3
+-- to 7, and of Algorithm 14's steps 4 to 8.
+abbrev pub SampleMatrix : ℕ → List ℕ → PolyMatrix
+SampleMatrix n ρ = of_fn n (λ i. of_fn n (λ j. SampleNTT (ρ ++ [ j ] ++ [ i ])))
+
+-- for i from 0 to k − 1: v[i] = SamplePolyCBD_η(PRF_η(s, N)); N = N + 1. It returns v and N.
+abbrev pub SampleVector_i : ℕ → ℕ → ℕ → List ℕ → ℕ → PolyVector → PolyVector × ℕ
+SampleVector_i zero i η s N v = (v, N)
+SampleVector_i (suc n) i η s N v =
+    SampleVector_i n (suc i) η s (suc N) (set v i (SamplePolyCBD η (PRF η s N)))
+
+abbrev pub SampleVector : ℕ → ℕ → List ℕ → ℕ → PolyVector × ℕ
+SampleVector n η s N = SampleVector_i n 0 η s N (vec_zero n)
+
+-- §5.1, Algorithm 13: K-PKE.KeyGen(d) = (ekPKE, dkPKE).
+unfoldable pub K_PKE_KeyGen : ParameterSet → List ℕ → List ℕ × List ℕ
+K_PKE_KeyGen p d =
+    let ρσ = G (d ++ [ k p ]) in                                 -- step 1
+    let ρ = ρσ.0 in
+    let σ = ρσ.1 in
+    let N : ℕ = 0 in                                             -- step 2
+    let A_hat = SampleMatrix (k p) ρ in                          -- steps 3–7
+    let sN = SampleVector (k p) (η₁ p) σ N in                    -- steps 8–11
+    let eN = SampleVector (k p) (η₁ p) σ sN.1 in                 -- steps 12–15
+    let s_hat = vec_NTT sN.0 in                                  -- step 16
+    let e_hat = vec_NTT eN.0 in                                  -- step 17
+    let t_hat = vec_add (k p) (MulVectorNTT (k p) A_hat s_hat) e_hat in   -- step 18
+    let ekPKE = vec_ByteEncode 12 t_hat ++ ρ in                  -- step 19
+    let dkPKE = vec_ByteEncode 12 s_hat in                       -- step 20
+    (ekPKE, dkPKE)
+
+-- §5.2, Algorithm 14: K-PKE.Encrypt(ekPKE, m, r). As in Lean, the noise vector that FIPS 203
+-- calls r is y here, since r is also the 32-byte seed.
+unfoldable pub K_PKE_Encrypt : ParameterSet → List ℕ → List ℕ → List ℕ → List ℕ
+K_PKE_Encrypt p ekPKE msg r =
+    let N : ℕ = 0 in                                             -- step 1
+    let t_hat = vec_ByteDecode (k p) 12 (slice ekPKE 0 (384 * k p)) in   -- step 2
+    let ρ = slice ekPKE (384 * k p) 32 in                        -- step 3
+    let A_hat = SampleMatrix (k p) ρ in                          -- steps 4–8
+    let yN = SampleVector (k p) (η₁ p) r N in                    -- steps 9–12
+    let e₁N = SampleVector (k p) η₂ r yN.1 in                    -- steps 13–16
+    let e₂ = SamplePolyCBD η₂ (PRF η₂ r e₁N.1) in                -- step 17
+    let y_hat = vec_NTT yN.0 in                                  -- step 18
+    let u = vec_add (k p) (vec_NTTInv (MulVectorNTT (k p) (transpose (k p) A_hat) y_hat)) e₁N.0 in   -- step 19
+    let μ = poly_Decompress 1 (ByteDecode 1 msg) in              -- step 20
+    let v = poly_add (poly_add (NTTInv (innerProductNTT (k p) t_hat y_hat)) e₂) μ in   -- step 21
+    let c₁ = vec_ByteEncode (dᵤ p) (vec_Compress (dᵤ p) u) in    -- step 22
+    let c₂ = ByteEncode (dᵥ p) (poly_Compress (dᵥ p) v) in       -- step 23
+    c₁ ++ c₂                                                     -- step 24
+
+-- §5.3, Algorithm 15: K-PKE.Decrypt(dkPKE, c).
+unfoldable pub K_PKE_Decrypt : ParameterSet → List ℕ → List ℕ → List ℕ
+K_PKE_Decrypt p dkPKE c =
+    let c₁ = slice c 0 (32 * dᵤ p * k p) in                      -- step 1
+    let c₂ = slice c (32 * dᵤ p * k p) (32 * dᵥ p) in            -- step 2
+    let u' = vec_Decompress (dᵤ p) (vec_ByteDecode (k p) (dᵤ p) c₁) in   -- step 3
+    let v' = poly_Decompress (dᵥ p) (ByteDecode (dᵥ p) c₂) in    -- step 4
+    let s_hat = vec_ByteDecode (k p) 12 dkPKE in                 -- step 5
+    let w = poly_sub v' (NTTInv (innerProductNTT (k p) s_hat (vec_NTT u'))) in   -- step 6
+    ByteEncode 1 (poly_Compress 1 w)                             -- step 7
+
+-- §6.1, Algorithm 16: ML-KEM.KeyGen_internal(d, z) = (ek, dk).
+unfoldable pub KeyGen_internal : ParameterSet → List ℕ → List ℕ → List ℕ × List ℕ
+KeyGen_internal p d z =
+    let keys = K_PKE_KeyGen p d in                               -- step 1
+    let ek = keys.0 in                                           -- step 2
+    let dk = keys.1 ++ ek ++ H ek ++ z in                        -- step 3
+    (ek, dk)
+
+-- §6.2, Algorithm 17: ML-KEM.Encaps_internal(ek, m) = (K, c).
+unfoldable pub Encaps_internal : ParameterSet → List ℕ → List ℕ → List ℕ × List ℕ
+Encaps_internal p ek msg =
+    let Kr = G (msg ++ H ek) in                                  -- step 1
+    let c = K_PKE_Encrypt p ek msg Kr.1 in                       -- step 2
+    (Kr.0, c)
+
+-- §6.3, Algorithm 18: ML-KEM.Decaps_internal(dk, c), with implicit rejection: K̄ = J(z ‖ c)
+-- if the ciphertext does not re-encrypt to c.
+unfoldable pub Decaps_internal : ParameterSet → List ℕ → List ℕ → List ℕ
+Decaps_internal p dk c =
+    let dkPKE = slice dk 0 (384 * k p) in                        -- step 1
+    let ekPKE = slice dk (384 * k p) (384 * k p + 32) in         -- step 2
+    let h = slice dk (768 * k p + 32) 32 in                      -- step 3
+    let z = slice dk (768 * k p + 64) 32 in                      -- step 4
+    let m' = K_PKE_Decrypt p dkPKE c in                          -- step 5
+    let Kr' = G (m' ++ h) in                                     -- step 6
+    let K̄ = J (z ++ c) in                                        -- step 7
+    let c' = K_PKE_Encrypt p ekPKE m' Kr'.1 in                   -- step 8
+    cond (bytes_eq c c') Kr'.0 K̄                                 -- steps 9–12
+
+-- §7: ML-KEM, with randomness from a tape (Lean's `RandomTape`, a model of §3.3's RBG).
+
+abbrev pub RandomTape : Type 0
+RandomTape = ℕ → ℕ
+
+-- n bytes from the tape, and the rest of it.
+abbrev pub readBytes : RandomTape → ℕ → List ℕ × RandomTape
+readBytes tape n = (of_fn n tape, λ i. tape (n + i))
+
+-- §7.1, Algorithm 19: ML-KEM.KeyGen(). The RBG cannot fail.
+unfoldable pub KeyGen : ParameterSet → RandomTape → List ℕ × List ℕ × RandomTape
+KeyGen p tape =
+    let dt = readBytes tape 32 in
+    let zt = readBytes dt.1 32 in
+    let keys = KeyGen_internal p dt.0 zt.0 in
+    (keys.0, keys.1, zt.1)
+
+-- §7.2, the encapsulation key modulus check: ByteEncode₁₂(ByteDecode₁₂(ek[0 : 384k])) = ek[0 : 384k].
+unfoldable pub Encaps_KeyCheck : ParameterSet → List ℕ → Bool
+Encaps_KeyCheck p ek =
+    let ekPKE = slice ek 0 (384 * k p) in
+    bytes_eq (vec_ByteEncode 12 (vec_ByteDecode (k p) 12 ekPKE)) ekPKE
+
+-- §7.2, Algorithm 20: ML-KEM.Encaps(ek). The length check is by the type in Lean, and is
+-- assumed here; the RBG cannot fail.
+unfoldable pub Encaps : ParameterSet → List ℕ → RandomTape → Option (List ℕ × List ℕ × RandomTape)
+Encaps p ek tape =
+    let mt = readBytes tape 32 in
+    cond (Encaps_KeyCheck p ek)                                  -- steps 5–6
+      (let Kc = Encaps_internal p ek mt.0 in some (Kc.0, Kc.1, mt.1))   -- step 7
+      none
+
+-- §7.3, the decapsulation key hash check: H(dk[384k : 768k + 32]) = dk[768k + 32 : 768k + 64].
+unfoldable pub Decaps_KeyCheck : ParameterSet → List ℕ → Bool
+Decaps_KeyCheck p dk =
+    let ek = slice dk (384 * k p) (384 * k p + 32) in
+    let h = slice dk (768 * k p + 32) 32 in
+    bytes_eq (H ek) h
+
+-- §7.3, Algorithm 21: ML-KEM.Decaps(dk, c). The length checks are by the types in Lean, and
+-- are assumed here.
+unfoldable pub Decaps : ParameterSet → List ℕ → List ℕ → Option (List ℕ)
+Decaps p dk c = cond (Decaps_KeyCheck p dk) (some (Decaps_internal p dk c)) none
+
+-- All that a computation of the twin unfolds, for the `unfolding` lines of its tests:
+-- `unfolding fips203`.
+pub unfolding fips203 = (
+    H, J, G, PRF, BitsToBytes, BytesToBits, ByteEncode, ByteDecode, SampleNTT, SamplePolyCBD,
+    NTT, NTTInv, MultiplyNTTs, K_PKE_KeyGen, K_PKE_Encrypt, K_PKE_Decrypt, KeyGen_internal,
+    Encaps_internal, Decaps_internal, KeyGen, Encaps_KeyCheck, Encaps, Decaps_KeyCheck, Decaps,
+    sha3_256, sha3_512, shake256, SHA3_256, SHA3_512, SHAKE256, KECCAK_f, KECCAK_p, test_bit,
+    replicate)
