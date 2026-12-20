@@ -15,7 +15,7 @@ from RattleGenerated.Prelude use
 from native.List use
     drop-drop, drop_left, ext_get_or, get_elem?, get_or, get_or-append, get_or-append_right, length-append, length-take,
     set, take-take, take_left
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_take, drop_next
 from std.List use append-nil, append_assoc, map
 from std.Path use ap, subst, sym, ◌∙◌
 from native.Nat use
@@ -28,9 +28,10 @@ from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.fips202.specs.Fips202 use indices, of_fn
 from Rattle.fips203.specs.Fips203 use
     BitsToBytes, BitsToBytes_i, ByteDecode_i, ByteEncode_i, ByteEncode_j, BytesToBits, Compress, Decompress,
-    ByteEncode, bits_value, m, poly_Compress
-from Rattle.mlkem.specs use compressed
-from native.List use get_or-map_of_lt
+    ByteDecode, ByteEncode, bits_value, m, poly_Compress, poly_Decompress
+from Rattle.mlkem.specs use agrees_below, compressed, decoded
+from native.List use get_or-drop, get_or-map_of_lt, length-map, length-take_of_le, take-append-drop
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, has_some
 from native.Nat use mod-mod
 
 -- Bit 0, as ByteEncode_j computes it and as test_bit reads it.
@@ -372,3 +373,142 @@ pub compressed-lt : (d : ℕ) (c : List ℕ) → d < 12 → compressed d c ≡ p
 compressed-lt d c small =
   let t : ltb d 12 ≡ true = grind small in
   rw t refl
+
+-- Four bytes from offset o, as load_u32_le reads them.
+pub take4 : (l : List ℕ) (o a b c e : ℕ) → get_elem? l o ≡ Some a → get_elem? l (o + 1) ≡ Some b
+  → get_elem? l (o + 2) ≡ Some c → get_elem? l (o + 3) ≡ Some e → take 4 (drop o l) ≡ a ∷ b ∷ c ∷ e ∷ []
+take4 l o a b c e h0 h1 h2 h3 =
+  let e1 : o + 1 + 1 ≡ o + 2 = omega in
+  let e2 : o + 2 + 1 ≡ o + 3 = omega in
+  let d0 : drop o l ≡ a ∷ drop (o + 1) l = drop_next l o h0 in
+  let d1 : drop (o + 1) l ≡ b ∷ drop (o + 2) l = drop_next l (o + 1) h1 ∙ ap (λ n. b ∷ drop n l) e1 in
+  let d2 : drop (o + 2) l ≡ c ∷ drop (o + 3) l = drop_next l (o + 2) h2 ∙ ap (λ n. c ∷ drop n l) e2 in
+  let d3 : drop (o + 3) l ≡ e ∷ drop (o + 3 + 1) l = drop_next l (o + 3) h3 in
+  let all : drop o l ≡ a ∷ b ∷ c ∷ e ∷ drop (o + 3 + 1) l =
+    d0 ∙ ap (λ r. a ∷ r) (d1 ∙ ap (λ r. b ∷ r) (d2 ∙ ap (λ r. c ∷ r) d3)) in
+  ap (take 4) all
+
+pub mul_next_le' : (i n m : ℕ) → i < m → i * n + n ≤ m * n
+mul_next_le' i n m below =
+  let le : (i + 1) * n ≤ m * n = mul-le-mul_right n (omega below) in
+  grind (le, add-mul)
+
+-- Decoding, one step: k bits move from the accumulator's na to the coefficient's nbic, and the
+-- bits not yet in a coefficient stay those that follow.
+pub decode-step : (nbic coef na acc k : ℕ) (R X : List Bool) → coef < 2 ^ nbic → acc < 2 ^ na → k ≤ na
+  → ByteEncode_j nbic coef ++ (ByteEncode_j na acc ++ R) ≡ X
+  → (ByteEncode_j (nbic + k) (coef + acc % 2 ^ k * 2 ^ nbic) ++ (ByteEncode_j (na - k) (acc / 2 ^ k) ++ R) ≡ X)
+    × (coef + acc % 2 ^ k * 2 ^ nbic < 2 ^ (nbic + k)) × (acc / 2 ^ k < 2 ^ (na - k))
+decode-step nbic coef na acc k R X coef_ok acc_ok le bits =
+  let s = encode-step nbic coef na acc k coef_ok acc_ok le in
+  let A2 = ByteEncode_j (nbic + k) (coef + acc % 2 ^ k * 2 ^ nbic) in
+  let B2 = ByteEncode_j (na - k) (acc / 2 ^ k) in
+  ( sym (append_assoc A2 B2 R) ∙ ap (λ l. l ++ R) (sym s.0)
+      ∙ append_assoc (ByteEncode_j nbic coef) (ByteEncode_j na acc) R ∙ bits
+  , s.1, s.2 )
+
+-- Decoding, a load: an empty accumulator takes the next 4 bytes, little-endian.
+pub decode-load : (src : List ℕ) (cb a nbic coef acc : ℕ) (X : List Bool) → little_endian 4 a ≡ take 4 (drop cb src)
+  → ByteEncode_j nbic coef ++ (ByteEncode_j 0 acc ++ BytesToBits (drop cb src)) ≡ X
+  → ByteEncode_j nbic coef ++ (ByteEncode_j 32 a ++ BytesToBits (drop (cb + 4) src)) ≡ X
+decode-load src cb a nbic coef acc X word bits =
+  let e1 : BytesToBits (drop cb src) ≡ BytesToBits (take 4 (drop cb src)) ++ BytesToBits (drop 4 (drop cb src)) =
+    ap BytesToBits (sym (take-append-drop 4 (drop cb src))) ∙ BytesToBits-append (take 4 (drop cb src)) (drop 4 (drop cb src)) in
+  let e2 : BytesToBits (take 4 (drop cb src)) ≡ ByteEncode_j 32 a = ap BytesToBits (sym word) ∙ BytesToBits-le 4 a in
+  let split : BytesToBits (drop cb src) ≡ ByteEncode_j 32 a ++ BytesToBits (drop (cb + 4) src) =
+    e1 ∙ ap (λ l. l ++ BytesToBits (drop 4 (drop cb src))) e2
+      ∙ ap (λ l. ByteEncode_j 32 a ++ BytesToBits l) (drop-drop 4 cb src) in
+  ap (λ l. ByteEncode_j nbic coef ++ l) (sym split) ∙ bits
+
+-- bits_value reads only the n bits from off on.
+pub bits_value-congr : (n off : ℕ) (L K : List Bool)
+  → ((j : ℕ) → j < n → get_or L (off + j) false ≡ get_or K (off + j) false) → bits_value n off L ≡ bits_value n off K
+bits_value-congr zero off L K h = refl
+bits_value-congr (suc n) off L K h =
+  let e0 : off + 0 ≡ off = omega in
+  let a : get_or L off false ≡ get_or K off false =
+    ap (λ p. get_or L p false) (sym e0) ∙ h 0 (omega) ∙ ap (λ p. get_or K p false) e0 in
+  let b : bits_value n (suc off) L ≡ bits_value n (suc off) K =
+    bits_value-congr n (suc off) L K (λ j lt.
+      let e : off + suc j ≡ suc off + j = omega in
+      ap (λ p. get_or L p false) (sym e) ∙ h (suc j) (omega lt) ∙ ap (λ p. get_or K p false) e) in
+  rw (a, b) refl
+
+-- Coefficient i of ByteDecode_d of the first 32·d bytes reads bits i·d to i·d + d − 1.
+pub ByteDecode-at : (d : ℕ) (src : List ℕ) (i : ℕ) → i < 256 → 32 * d ≤ length src
+  → get_or (ByteDecode d (take (32 * d) src)) i 0 ≡ bits_value d 0 (drop (i * d) (BytesToBits src)) % m d
+unfolding ByteDecode
+ByteDecode-at d src i lt room =
+  let X = BytesToBits (take (32 * d) src) in
+  let Y = BytesToBits (drop (32 * d) src) in
+  let whole : BytesToBits src ≡ X ++ Y =
+    ap BytesToBits (sym (take-append-drop (32 * d) src)) ∙ BytesToBits-append (take (32 * d) src) (drop (32 * d) src) in
+  let lenX : length X ≡ 256 * d =
+    BytesToBits-length (take (32 * d) src) ∙ ap (λ n. 8 * n) (length-take_of_le (32 * d) src room) ∙ omega in
+  let rows : i * d + d ≤ 256 * d = mul_next_le' i d 256 lt in
+  let same : bits_value d 0 (drop (i * d) X) ≡ bits_value d 0 (drop (i * d) (BytesToBits src)) =
+    bits_value-congr d 0 (drop (i * d) X) (drop (i * d) (BytesToBits src)) (λ t tl.
+      get_or-drop (i * d) X (0 + t) false
+        ∙ sym (get_or-append X Y false (i * d + (0 + t)) (omega (tl, rows, lenX)))
+        ∙ ap (λ l. get_or l (i * d + (0 + t)) false) (sym whole)
+        ∙ sym (get_or-drop (i * d) (BytesToBits src) (0 + t) false)) in
+  BDi-at 256 d X i lt ∙ ap (λ v. v % m d) same
+
+pub ByteDecode-length : (d : ℕ) (B : List ℕ) → length (ByteDecode d B) ≡ 256
+unfolding ByteDecode
+ByteDecode-length d B = BDi-length 256 d (BytesToBits B)
+
+-- The twin's coefficient i, where the bits from i·d on are coef's d bits, then the rest.
+pub twin-decoded-at : (d : ℕ) (src : List ℕ) (i coef : ℕ) (rest : List Bool) → i < 256 → 32 * d ≤ length src
+  → coef < 2 ^ d → ByteEncode_j d coef ++ rest ≡ drop (i * d) (BytesToBits src)
+  → get_or (ByteDecode d (take (32 * d) src)) i 0 ≡ coef % m d
+twin-decoded-at d src i coef rest lt room small bits =
+  ByteDecode-at d src i lt room ∙ ap (λ l. bits_value d 0 l % m d) (sym bits)
+    ∙ ap (λ v. v % m d) (bits_value-BEj d coef rest ∙ mod-eq_of_lt small)
+
+pub mod-m-lt : (d y : ℕ) → d < 12 → y < 2 ^ d → y % m d ≡ y
+mod-m-lt d y small below =
+  let t : ltb d 12 ≡ true = grind small in
+  rw t (mod-eq_of_lt below)
+
+pub mod-m-12 : (d y : ℕ) → d ≡ 12 → y < 3329 → y % m d ≡ y
+mod-m-12 d y twelve below = subst (λ e. y % m e ≡ y) (sym twelve) (mod-eq_of_lt below)
+
+pub decoded-lt : (d : ℕ) (B : List ℕ) → d < 12 → decoded d B ≡ poly_Decompress d (ByteDecode d (take (32 * d) B))
+decoded-lt d B small =
+  let t : ltb d 12 ≡ true = grind small in
+  rw t refl
+
+pub decoded-ge : (d : ℕ) (B : List ℕ) → 12 ≤ d → decoded d B ≡ ByteDecode d (take (32 * d) B)
+decoded-ge d B big =
+  let t : ltb d 12 ≡ false = grind big in
+  rw t refl
+
+pub decoded-length : (d : ℕ) (B : List ℕ) → length (decoded d B) ≡ 256
+decoded-length d B =
+  let cases : (d < 12) ⊎ (12 ≤ d) = omega in
+  elim cases [
+    inl small ↦ ap length (decoded-lt d B small)
+      ∙ length-map (ByteDecode d (take (32 * d) B)) (Decompress d) ∙ ByteDecode-length d (take (32 * d) B)
+  | inr big ↦ ap length (decoded-ge d B big) ∙ ByteDecode-length d (take (32 * d) B)
+  ]
+
+-- The code's Decompress_d steps compute the twin's.
+pub decode-decompress : (d v r c4 c3 c2 c1 y : ℕ) → 0 < d → d < 12 → y < 2 ^ d
+  → v ≡ r → r ≡ c4 % 3329 → c4 ≡ c3 / 2 ^ 1 → c3 ≡ c2 + 1 → c2 ≡ c1 / 2 ^ (d - 1) → c1 ≡ y * 3329
+  → v ≡ Decompress d y
+decode-decompress d v r c4 c3 c2 c1 y big small below ev er e4 e3 e2 e1 =
+  rw (ev, er, e4, e3, e2, e1) (decompress-eq d y big small below)
+
+pub agrees-set : (xs ys : List ℕ) (i v : ℕ) → agrees_below xs ys i → v ≡ get_or ys i 0 → agrees_below (set xs i v) ys (i + 1)
+agrees-set xs ys i v before here j w below at =
+  elim (at_set xs i j v at) [
+    inl same ↦ same.1 ∙ here ∙ ap (λ n. get_or ys n 0) (sym same.0)
+  | inr other ↦ before j w (omega (below, other.0)) other.1
+  ]
+
+pub agrees-all : (xs ys : List ℕ) (n : ℕ) → agrees_below xs ys n → length xs ≡ n → length ys ≡ n → xs ≡ ys
+agrees-all xs ys n ok lx ly =
+  ext_get_or 0 xs ys (lx ∙ sym ly) (λ j lt.
+    let there = has_some xs j lt in
+    get_or-of-at xs j there.0 there.1 ∙ ok j there.0 (omega (lt, lx)) there.1)

@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
-from Rattle.fips203.specs.Fips203 use poly_Compress
+from Rattle.fips203.specs.Fips203 use ByteDecode, poly_Compress, poly_Decompress
+from native.List use get_or
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
 -- The constants of SymCrypt's ntt.rs, as numbers.
@@ -96,3 +97,12 @@ ciphertext_size p = p.n_rows * p.n_bits_of_u * 32 + p.n_bits_of_v * 32
 -- (FIPS 203's Compress_d), and the coefficients themselves for d = 12.
 abbrev pub compressed : ℕ → List ℕ → List ℕ
 compressed d c = cond (ltb d 12) (poly_Compress d c) c
+
+-- The coefficients that poly_element_decode_and_decompress writes: FIPS 203's ByteDecode_d of the
+-- first 32·d bytes, then Decompress_d of each for d < 12.
+abbrev pub decoded : ℕ → List ℕ → List ℕ
+decoded d B = cond (ltb d 12) (poly_Decompress d (ByteDecode d (take (32 * d) B))) (ByteDecode d (take (32 * d) B))
+
+-- The elements before n of xs are those of ys (a decoding loop).
+abbrev pub agrees_below : List ℕ → List ℕ → ℕ → Type 0
+agrees_below xs ys n = (j v : ℕ) → j < n → get_elem? xs j ≡ Some v → v ≡ get_or ys j 0

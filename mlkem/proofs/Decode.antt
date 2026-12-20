@@ -1,0 +1,111 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Decode ⦃this_target : ThisTarget⦄ where
+
+-- Answers for poly_element_decode_and_decompress's functional contract (src/ntt.rt): the
+-- coefficients written are the twin's ByteDecode_d of the first 32·d bytes, decompressed for d < 12.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use drop-drop, drop_left, get_elem?, get_or, get_or-map_of_lt, length-set, lengths, set
+from std.Path use ap, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use ByteDecode, ByteEncode_j, BytesToBits, Decompress, m, poly_Decompress
+from Rattle.mlkem.specs use agrees_below, decoded
+from Rattle.mlkem.crate.proofs.Lemmas use reduced-set
+from Rattle.mlkem.crate.proofs.Encoding use
+    BEj-length, ByteDecode-length, agrees-all, agrees-set, decode-decompress, decoded-ge, decoded-length, decoded-lt,
+    mod-m-12, mod-m-lt, twin-decoded-at
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_decode_and_decompress-loop-i-preserved-goal,
+    ntt-poly_element_decode_and_decompress-returns-clause-decompressed-goal,
+    ntt-poly_element_decode_and_decompress-returns-clause-decoded-goal
+
+pub ntt-poly_element_decode_and_decompress-loop-i-preserved {𝓁} : ntt-poly_element_decode_and_decompress-loop-i-preserved-goal {𝓁}
+ntt-poly_element_decode_and_decompress-loop-i-preserved known =
+  let outer = known.loop-i.invariant in
+  let L = known.loop-n_bits_per_coefficient in
+  let inn = L.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let src = known.args.pb_src.now in
+  let B = BytesToBits src in
+  let i = known.loop-i.i in
+  let c = known.loop-i.pe_dst-c in
+  let coef = L.coefficient in
+  let v = known.if-n_bits_per_coefficient-lt12.coefficient in
+  let Rest = ByteEncode_j L.n_bits_in_accumulator L.accumulator ++ BytesToBits (drop L.cb_src_read src) in
+  let all_bits : L.n_bits_in_coefficient ≡ d = omega (inn.0, known.loop-n_bits_per_coefficient-test.is) in
+  let coef_ok : coef < 2 ^ d = rw (← all_bits) inn.1 in
+  let bits_d : ByteEncode_j d coef ++ Rest ≡ drop (i * d) B =
+    subst (λ e. ByteEncode_j e coef ++ Rest ≡ drop (i * d) B) all_bits inn.7 in
+  let twin : get_or (ByteDecode d (take (32 * d) src)) i 0 ≡ coef % m d =
+    twin-decoded-at d src i coef Rest known.loop-i-test.is (omega known.requires.room) coef_ok bits_d in
+  let BD = ByteDecode d (take (32 * d) src) in
+  let i_bd : i < length BD = omega (known.loop-i-test.is, ByteDecode-length d (take (32 * d) src)) in
+  -- The coefficient written is the twin's coefficient i.
+  let written : (v < 3329) × (v ≡ get_or (decoded d src) i 0) =
+    elim known.if-n_bits_per_coefficient-lt12.branch [
+      inl way ↦
+        let small = way.if-n_bits_per_coefficient-lt12.is in
+        let code : v ≡ Decompress d coef =
+          decode-decompress d v way.mod_reduce-coefficient.result way.coefficient-4.result way.coefficient-3.result
+            way.coefficient-2.result way.coefficient.result coef known.requires.unnamed-1.0 small coef_ok
+            way.coefficient-is way.mod_reduce-coefficient.ensures.residue way.coefficient-4.is way.coefficient-3.is
+            way.coefficient-2.is way.coefficient.is in
+        let spec : get_or (decoded d src) i 0 ≡ Decompress d coef =
+          ap (λ l. get_or l i 0) (decoded-lt d src small) ∙ get_or-map_of_lt BD 0 0 i (Decompress d) i_bd
+            ∙ ap (Decompress d) (twin ∙ mod-m-lt d coef small coef_ok) in
+        ( rw way.coefficient-is way.mod_reduce-coefficient.ensures.value, code ∙ sym spec )
+    | inr way ↦
+        let twelve : d ≡ 12 = omega (known.requires.unnamed-1.1, way.if-n_bits_per_coefficient-lt12.is) in
+        let below : coef < 3329 = way.if-coefficient-ge3329.is in
+        let spec : get_or (decoded d src) i 0 ≡ coef =
+          ap (λ l. get_or l i 0) (decoded-ge d src way.if-n_bits_per_coefficient-lt12.is) ∙ twin
+            ∙ mod-m-12 d coef twelve below in
+        ( rw way.coefficient-is below, way.coefficient-is ∙ sym spec )
+    ] in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  let e_next : (i + 1) * d ≡ i * d + d = omega in
+  let rest_eq : drop ((i + 1) * d) B ≡ Rest =
+    ap (λ n. drop n B) e_next ∙ sym (drop-drop d (i * d) B) ∙ ap (drop d) (sym bits_d)
+      ∙ ap (λ n. drop n (ByteEncode_j d coef ++ Rest)) (sym (BEj-length d coef)) ∙ drop_left (ByteEncode_j d coef) Rest in
+  rw n_is
+    ( inn.3 (omega (all_bits, known.requires.unnamed-1.0))
+    , omega (inn.4, all_bits)
+    , inn.5
+    , reduced-set c i v outer.3 written.0
+    , length-set c i v ∙ outer.4
+    , inn.6
+    , sym rest_eq
+    , agrees-set c (decoded d src) i v outer.7 written.1
+    )
+
+pub ntt-poly_element_decode_and_decompress-returns-clause-decompressed {𝓁} :
+  ntt-poly_element_decode_and_decompress-returns-clause-decompressed-goal {𝓁}
+ntt-poly_element_decode_and_decompress-returns-clause-decompressed known small =
+  let outer = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let src = known.args.pb_src.now in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let agree : agrees_below known.loop-i.pe_dst-c (decoded d src) 256 =
+    subst (λ n. agrees_below known.loop-i.pe_dst-c (decoded d src) n) all_i outer.7 in
+  ap (λ p. p.c) known.end-pe_dst
+    ∙ agrees-all known.loop-i.pe_dst-c (decoded d src) 256 agree outer.4 (decoded-length d src)
+    ∙ decoded-lt d src small
+
+pub ntt-poly_element_decode_and_decompress-returns-clause-decoded {𝓁} :
+  ntt-poly_element_decode_and_decompress-returns-clause-decoded-goal {𝓁}
+ntt-poly_element_decode_and_decompress-returns-clause-decoded known twelve _ =
+  let outer = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let src = known.args.pb_src.now in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let agree : agrees_below known.loop-i.pe_dst-c (decoded d src) 256 =
+    subst (λ n. agrees_below known.loop-i.pe_dst-c (decoded d src) n) all_i outer.7 in
+  let r : known.loop-i.pe_dst-c ≡ ByteDecode d (take (32 * d) src) =
+    agrees-all known.loop-i.pe_dst-c (decoded d src) 256 agree outer.4 (decoded-length d src)
+      ∙ decoded-ge d src (omega twelve) in
+  ap (λ p. p.c) known.end-pe_dst ∙ subst (λ e. known.loop-i.pe_dst-c ≡ ByteDecode e (take (32 * e) src)) twelve r

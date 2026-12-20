@@ -19,6 +19,10 @@ from Rattle.mlkem.crate.proofs.Lemmas use
     acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, mul_next_le, reduced-of-reduced_below, cbd_digits, digits_le2-shift, reduced-set, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
     coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
 from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
+from Rattle.mlkem.crate.proofs.Encoding use decode-load, decode-step, mask_eq, or_shift_eq
+from Rattle.fips203.specs.Fips203 use ByteEncode_j, BytesToBits
+from native.Bits use mul-two-pow-lt-two-pow, two-pow-pos
+from native.Nat use mod-lt
 from native.Bits use bit_and-two-pow-sub-one, bit_laws, two-pow-le-two-pow
 from native.Nat use div-one
 from native.Nat use mul-le-mul
@@ -275,15 +279,48 @@ ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved kno
   let inv = known.loop-n_bits_per_coefficient.invariant in
   let n = known.args.n_bits_per_coefficient in
   let nbic = known.loop-n_bits_per_coefficient.n_bits_in_coefficient in
+  let coef = known.loop-n_bits_per_coefficient.coefficient in
   let ntd = known.min-n_bits_to_decode.result in
   let join = known.if-n_bits_in_accumulator-eq0 in
+  let src = known.args.pb_src.now in
+  let X = drop (known.loop-i.i * n) (BytesToBits src) in
   let ntd_is : ntd ≡ min (n - nbic) join.n_bits_in_accumulator = known.min-n_bits_to_decode.ensures.value in
   let ntd_le : ntd ≤ n - nbic = grind ntd_is in
   let bits_ok : known.bits_to_decode.result < 2 ^ ntd =
     rw known.bits_to_decode.is (mask_bound join.accumulator ntd (omega (ntd_le, known.requires))) in
   let coefficient_ok : known.coefficient.result < 2 ^ (nbic + ntd) =
-    rw known.coefficient.is (or_shift_bound known.loop-n_bits_per_coefficient.coefficient known.bits_to_decode.result
+    rw known.coefficient.is (or_shift_bound coef known.bits_to_decode.result
       nbic ntd inv.1 bits_ok (omega (ntd_le, known.requires))) in
+  -- The bits not yet in a coefficient, after the load if there was one.
+  let joined : (join.accumulator < 2 ^ join.n_bits_in_accumulator)
+      × (ByteEncode_j nbic coef ++ (ByteEncode_j join.n_bits_in_accumulator join.accumulator
+          ++ BytesToBits (drop join.cb_src_read src)) ≡ X) =
+    elim join.branch [
+      inl way ↦
+        let empty : known.loop-n_bits_per_coefficient.n_bits_in_accumulator ≡ 0 = way.if-n_bits_in_accumulator-eq0.is in
+        let before = subst (λ e. ByteEncode_j nbic coef ++ (ByteEncode_j e known.loop-n_bits_per_coefficient.accumulator
+            ++ BytesToBits (drop known.loop-n_bits_per_coefficient.cb_src_read src)) ≡ X) empty inv.7 in
+        rw (way.accumulator-is, way.n_bits_in_accumulator-is, way.cb_src_read-is, way.cb_src_read.is)
+          ( way.load_u32_le-accumulator.range
+          , decode-load src known.loop-n_bits_per_coefficient.cb_src_read way.load_u32_le-accumulator.result nbic coef
+              known.loop-n_bits_per_coefficient.accumulator X way.load_u32_le-accumulator.ensures.value before )
+    | inr way ↦
+        rw (way.accumulator-is, way.n_bits_in_accumulator-is, way.cb_src_read-is) (inv.6, inv.7)
+    ] in
+  let bits_is : known.bits_to_decode.result ≡ join.accumulator % 2 ^ ntd =
+    known.bits_to_decode.is ∙ mask_eq join.accumulator ntd (omega (ntd_le, known.requires)) in
+  let fits : join.accumulator % 2 ^ ntd * 2 ^ nbic < 2 ^ 32 =
+    mul-two-pow-lt-two-pow ntd nbic 32 (join.accumulator % 2 ^ ntd) (mod-lt join.accumulator (two-pow-pos ntd))
+      (omega (ntd_le, known.requires)) in
+  let coef_is : known.coefficient.result ≡ coef + join.accumulator % 2 ^ ntd * 2 ^ nbic =
+    known.coefficient.is ∙ ap (λ b. bit_or coef ((b * 2 ^ nbic) % 2 ^ 32)) bits_is ∙ or_shift_eq coef (join.accumulator % 2 ^ ntd) nbic inv.1 fits in
+  let step = decode-step nbic coef join.n_bits_in_accumulator join.accumulator ntd (BytesToBits (drop join.cb_src_read src)) X
+    inv.1 joined.0 (grind ntd_is) joined.1 in
+  let new6 : known.accumulator.result < 2 ^ known.n_bits_in_accumulator.result =
+    rw (known.accumulator.is, known.n_bits_in_accumulator.is) step.2 in
+  let new7 : ByteEncode_j known.n_bits_in_coefficient.result known.coefficient.result
+      ++ (ByteEncode_j known.n_bits_in_accumulator.result known.accumulator.result ++ BytesToBits (drop join.cb_src_read src)) ≡ X =
+    rw (known.n_bits_in_coefficient.is, coef_is, known.n_bits_in_accumulator.is, known.accumulator.is) step.0 in
   elim join.branch [
     inl way ↦
       let nb : join.n_bits_in_accumulator ≡ 32 = way.n_bits_in_accumulator-is in
@@ -297,6 +334,8 @@ ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved kno
       , omega (cb, inv.4, way.if-n_bits_in_accumulator-eq0.is, known.n_bits_in_accumulator.is,
           known.n_bits_in_coefficient.is, nb, ntd_le, ntd_pos, known.requires)
       , omega (cb, inv.5)
+      , new6
+      , new7
       )
   | inr way ↦
       let nb : join.n_bits_in_accumulator ≡ known.loop-n_bits_per_coefficient.n_bits_in_accumulator =
@@ -311,6 +350,8 @@ ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved kno
       , λ _. omega (known.n_bits_in_accumulator.is, nb, ntd_pos, inv.2)
       , omega (cb, inv.4, known.n_bits_in_accumulator.is, known.n_bits_in_coefficient.is, nb, ntd_le_acc)
       , omega (cb, inv.5)
+      , new6
+      , new7
       )
   ]
 

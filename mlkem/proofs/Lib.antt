@@ -10,6 +10,7 @@ from Rattle.mlkem.crate.proofs.Lemmas use
 pub mod Lemmas
 pub mod Encoding
 pub mod Encode
+pub mod Decode
 pub mod Common
 pub mod Tables
 pub mod Ntt

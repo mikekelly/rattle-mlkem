@@ -20,8 +20,9 @@ from Rattle.mlkem.specs use compressed
 from Rattle.mlkem.crate.proofs.Lemmas use mask_bound, mul_next_le
 from Rattle.mlkem.crate.proofs.Encoding use
     BEi-snoc, BitsToBytes-BytesToBits, BytesToBits-append, BytesToBits-le, BytesToBits-nil, bytes-take,
-    compressed-lt, encode-compress, encode-done, encode-step, get_or-of-at, mask_eq, or_shift_eq, twin-coef-12, twin-coef-compress, write4
+    compressed-lt, encode-compress, encode-done, encode-step, take4, get_or-of-at, mask_eq, or_shift_eq, twin-coef-12, twin-coef-compress, write4
 from Rattle.mlkem.crate.needs use
+    ntt-load_u32_le-returns-goal,
     ntt-poly_element_compress_and_encode-loop-i-init-goal,
     ntt-poly_element_compress_and_encode-loop-i-preserved-goal,
     ntt-poly_element_compress_and_encode-returns-clause-compressed-goal,
@@ -156,3 +157,10 @@ ntt-poly_element_compress_and_encode-returns-clause-uncompressed known twelve =
   let r12 : take known.loop-i.cb_dst_written P ≡ ByteEncode 12 (compressed 12 c) =
     subst (λ e. take known.loop-i.cb_dst_written P ≡ ByteEncode e (compressed e c)) twelve r in
   ap (take 384) known.end-pb_dst ∙ ap (λ n. take n P) (sym cb_is) ∙ r12
+
+pub ntt-load_u32_le-returns {𝓁} : ntt-load_u32_le-returns-goal {𝓁}
+ntt-load_u32_le-returns known =
+  known.from_le_bytes.ensures.value.1
+    ∙ sym (take4 known.args.pb_src.now known.args.offset known.element-pb_src.value known.element-pb_src-2.value
+        known.element-pb_src-3.value known.element-pb_src-4.value known.element-pb_src.is known.element-pb_src-2.is
+        known.element-pb_src-3.is known.element-pb_src-4.is)

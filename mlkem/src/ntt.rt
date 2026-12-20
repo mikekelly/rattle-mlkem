@@ -37,6 +37,7 @@ use crate::hash;
 use crate::key::*;
 
 ghost { use Rattle.fips203.specs.Fips203 as fips };
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
 
 //=====================================================
 //  ML-KEM internal high level types
@@ -573,6 +574,7 @@ fn load_u16_le(pb_src: &[u8], offset: usize) -> u16
 #[inline(always)]
 fn load_u32_le(pb_src: &[u8], offset: usize) -> u32
     requires { offset + 4 ≤ length pb_src.now }
+    ensures { little_endian 4 result ≡ take 4 (drop offset pb_src.now) }
 {
     u32::from_le_bytes([pb_src[offset], pb_src[offset + 1], pb_src[offset + 2], pb_src[offset + 3]])
 }
@@ -586,6 +588,15 @@ pub(crate) fn poly_element_decode_and_decompress(
     requires { (0 < n_bits_per_coefficient) × (n_bits_per_coefficient ≤ 12) }
     requires room { n_bits_per_coefficient * 32 ≤ length pb_src.now }
     ensures { n_bits_per_coefficient < 12 → result ≡ types.common-Error.NoError }
+    ensures decompressed {
+        n_bits_per_coefficient < 12 → pe_dst.new.c
+            ≡ fips.poly_Decompress n_bits_per_coefficient
+                (fips.ByteDecode n_bits_per_coefficient (take (32 * n_bits_per_coefficient) pb_src.now))
+    }
+    ensures decoded {
+        n_bits_per_coefficient ≡ 12 → result ≡ types.common-Error.NoError
+            → pe_dst.new.c ≡ fips.ByteDecode 12 (take 384 pb_src.now)
+    }
 {
     let mut cb_src_read: usize = 0;
     let mut accumulator: u32 = 0;
