@@ -1,32 +1,40 @@
--- Whole K-PKE.KeyGen and K-PKE.Encrypt, cut where they hash and sample.
+-- Whole functions of the twin, cut where they hash and sample.
 --
 -- A whole K-PKE.KeyGen or K-PKE.Encrypt runs k² SampleNTTs, each some three permutations of
--- KECCAK-f, and so does not fit AnTT's limit of 50,000,000 steps for one declaration. So a
--- test of one is cut in pieces, each proved by `refl` within the limit, and joined:
+-- KECCAK-f, and H(ek) absorbs ek in 9 (ML-KEM-768) or 12 (ML-KEM-1024) blocks. None fits AnTT's
+-- limit of 50,000,000 steps for one declaration. So a test of one is cut in pieces, each proved
+-- by `refl` within the limit, and joined:
 --
--- 1. A law, proved once here for any arguments: the function equals `…_parts` applied to its
---    calls of G, SampleMatrix, SampleVector and SamplePolyCBD. `…_parts` is the rest of its
---    body, word for word, and the kernel checks that the two agree.
--- 2. For a vector, one theorem for each of those calls, with the value written out.
+-- 1. A law, proved here once for any arguments: the function equals `…_parts` applied to its
+--    costly calls (G, H, SampleMatrix, SampleVector, SamplePolyCBD, K-PKE.KeyGen, …).
+--    `…_parts` is the rest of its body, word for word, and `refl` checks that the two agree.
+-- 2. For a vector, one theorem for each of those calls, with its value written out.
 -- 3. One theorem that `…_parts`, on those values, gives the vector's answer.
--- 4. The join: the law, then a path that replaces each call by its value (by the theorems of
---    2), then 3. Nothing is computed in it.
+-- 4. The join: the law, then a path that puts each value in place of its call (by the
+--    theorems of 2), then 3. Nothing is computed in it.
 --
--- So each joined theorem is a statement about the twin's own K_PKE_KeyGen or K_PKE_Encrypt.
--- The values in 2 come from anywhere (tools/antt_kats_203.py computes them in Python), since
--- AnTT checks each.
+-- So each joined theorem is a statement about the twin's own function. The values in 2 come
+-- from anywhere (tools/antt_kats_203.py computes them in Python), since AnTT checks each.
 
-from Prim.Native.Nat use ℕ, ◌*◌
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use refl, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from native.List use drop, length, replicate, take, take-append-drop
+from std.Bool use Bool, cond, false
+from std.List use List, [], foldl, foldl-append, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.fips202.specs.Fips202 use
+    KECCAK_f, SHA3_256, SHAKE256, SPONGE_squeeze, b as keccak_b, bits_xor, bitsToBytes, blocks,
+    bytesToBits, hashSuffix, pad10*1, sha3_256, shake256, xofSuffix, zero_extend
 from Rattle.fips203.specs.Fips203 use
-    ByteDecode, ByteEncode, G, K_PKE_Encrypt, K_PKE_KeyGen, MulVectorNTT, NTTInv, PRF, ParameterSet,
-    PolyMatrix, PolyVector, Polynomial, SampleMatrix, SamplePolyCBD, SampleVector, dᵤ, dᵥ,
-    innerProductNTT, k, poly_Compress, poly_Decompress, poly_add, slice, transpose, vec_ByteDecode,
+    ByteDecode, ByteEncode, Decaps, Decaps_KeyCheck, Decaps_internal, Encaps, Encaps_KeyCheck,
+    Encaps_internal, G, H, J, K_PKE_Decrypt, K_PKE_Encrypt, K_PKE_KeyGen, KeyGen, KeyGen_internal,
+    MulVectorNTT, NTTInv, PRF, ParameterSet, PolyMatrix, PolyVector, Polynomial, RandomTape,
+    SampleMatrix, SamplePolyCBD, SampleVector, bytes_eq, dᵤ, dᵥ, innerProductNTT, k,
+    poly_Compress, poly_Decompress, poly_add, readBytes, slice, transpose, vec_ByteDecode,
     vec_ByteEncode, vec_Compress, vec_NTT, vec_NTTInv, vec_add, η₁, η₂
 
--- Algorithm 13, steps 16 to 20, given (ρ, σ) = G(d ‖ k), Â, and the results of steps 8–11
--- and 12–15 (each a vector and the next N).
+-- §5.1, Algorithm 13, steps 16 to 20, given (ρ, σ) = G(d ‖ k), Â, and the results of steps
+-- 8–11 and 12–15 (each a vector and the next N).
 unfoldable pub KeyGen_parts : ParameterSet → List ℕ × List ℕ → PolyMatrix → PolyVector × ℕ → PolyVector × ℕ → List ℕ × List ℕ
 KeyGen_parts p ρσ A_hat sN eN =
     let s_hat = vec_NTT sN.0 in
@@ -44,7 +52,7 @@ pub KeyGen-law : (p : ParameterSet) (d : List ℕ) →
 unfolding K_PKE_KeyGen KeyGen_parts
 KeyGen-law p d = refl
 
--- Algorithm 14, steps 2, 18 to 24, given Â, the results of steps 9–12 and 13–16, and e₂.
+-- §5.2, Algorithm 14, steps 2, 18 to 24, given Â, the results of steps 9–12 and 13–16, and e₂.
 unfoldable pub Encrypt_parts : ParameterSet → List ℕ → List ℕ → PolyMatrix → PolyVector × ℕ → PolyVector × ℕ → Polynomial → List ℕ
 Encrypt_parts p ekPKE msg A_hat yN e₁N e₂ =
     let t_hat = vec_ByteDecode (k p) 12 (slice ekPKE 0 (384 * k p)) in
@@ -64,3 +72,100 @@ pub Encrypt-law : (p : ParameterSet) (ekPKE msg r : List ℕ) →
         (SamplePolyCBD η₂ (PRF η₂ r (SampleVector (k p) η₂ r (SampleVector (k p) (η₁ p) r 0).1).1))
 unfolding K_PKE_Encrypt Encrypt_parts
 Encrypt-law p ekPKE msg r = refl
+
+-- H and J through FIPS 202's sponge (Algorithm 8), with the absorbing cut after any number of
+-- blocks. Both have rate 1088: SHA3-256 and SHAKE256 have capacity 512.
+
+-- Step 6 of Algorithm 8: one block absorbed.
+abbrev pub absorb_step : List Bool → List Bool → List Bool
+absorb_step S Pi = KECCAK_f (bits_xor S (zero_extend Pi keccak_b))
+
+-- The absorbing of blocks l from S, cut after n of them.
+pub absorb-split : (S : List Bool) (l : List (List Bool)) (n : ℕ) →
+    foldl absorb_step S l ≡ foldl absorb_step (foldl absorb_step S (take n l)) (drop n l)
+absorb-split S l n = ap (foldl absorb_step S) (sym (take-append-drop n l)) ∙ foldl-append absorb_step S (take n l) (drop n l)
+
+-- P = N ‖ pad10*1(1088, |N|) for N = bits(M) ‖ suffix.
+abbrev pub sponge_P : List ℕ → List Bool → List Bool
+sponge_P M suffix = (bytesToBits M ++ suffix) ++ pad10*1 1088 (length (bytesToBits M ++ suffix))
+
+-- 32 bytes squeezed from the state S.
+abbrev pub squeeze_32 : List Bool → List ℕ
+squeeze_32 S = bitsToBytes (SPONGE_squeeze KECCAK_f 1088 256 256 [] S)
+
+pub H-law : (M : List ℕ) →
+    H M ≡ squeeze_32 (foldl absorb_step (replicate keccak_b false) (blocks (sponge_P M hashSuffix) 1088))
+unfolding H sha3_256 SHA3_256
+H-law M = refl
+
+pub J-law : (M : List ℕ) →
+    J M ≡ squeeze_32 (foldl absorb_step (replicate keccak_b false) (blocks (sponge_P M xofSuffix) 1088))
+unfolding J shake256 SHAKE256
+J-law M = refl
+
+-- §6.1, Algorithm 16, given K-PKE.KeyGen's result and H(ek).
+unfoldable pub KeyGen_internal_parts : List ℕ × List ℕ → List ℕ → List ℕ → List ℕ × List ℕ
+KeyGen_internal_parts keys h z =
+    let ek = keys.0 in
+    let dk = keys.1 ++ ek ++ h ++ z in
+    (ek, dk)
+
+pub KeyGen_internal-law : (p : ParameterSet) (d z : List ℕ) →
+    KeyGen_internal p d z ≡ KeyGen_internal_parts (K_PKE_KeyGen p d) (H (K_PKE_KeyGen p d).0) z
+unfolding KeyGen_internal KeyGen_internal_parts
+KeyGen_internal-law p d z = refl
+
+-- §6.2, Algorithm 17, given (K, r) and c.
+unfoldable pub Encaps_internal_parts : List ℕ × List ℕ → List ℕ → List ℕ × List ℕ
+Encaps_internal_parts Kr c = (Kr.0, c)
+
+pub Encaps_internal-law : (p : ParameterSet) (ek msg : List ℕ) →
+    Encaps_internal p ek msg ≡
+      Encaps_internal_parts (G (msg ++ H ek)) (K_PKE_Encrypt p ek msg (G (msg ++ H ek)).1)
+unfolding Encaps_internal Encaps_internal_parts
+Encaps_internal-law p ek msg = refl
+
+-- §6.3, Algorithm 18, steps 9–12, given (K′, r′) (step 6), c′ (step 8) and K̄ (step 7).
+unfoldable pub Decaps_internal_parts : List ℕ → List ℕ × List ℕ → List ℕ → List ℕ → List ℕ
+Decaps_internal_parts c Kr' c' K̄ = cond (bytes_eq c c') Kr'.0 K̄
+
+pub Decaps_internal-law : (p : ParameterSet) (dk c : List ℕ) →
+    Decaps_internal p dk c ≡
+      Decaps_internal_parts c
+        (G (K_PKE_Decrypt p (slice dk 0 (384 * k p)) c ++ slice dk (768 * k p + 32) 32))
+        (K_PKE_Encrypt p (slice dk (384 * k p) (384 * k p + 32)) (K_PKE_Decrypt p (slice dk 0 (384 * k p)) c)
+          (G (K_PKE_Decrypt p (slice dk 0 (384 * k p)) c ++ slice dk (768 * k p + 32) 32)).1)
+        (J (slice dk (768 * k p + 64) 32 ++ c))
+unfolding Decaps_internal Decaps_internal_parts
+Decaps_internal-law p dk c = refl
+
+-- §7.3, the hash check, given H(dk[384k : 768k + 32]).
+pub Decaps_KeyCheck-law : (p : ParameterSet) (dk : List ℕ) →
+    Decaps_KeyCheck p dk ≡ bytes_eq (H (slice dk (384 * k p) (384 * k p + 32))) (slice dk (768 * k p + 32) 32)
+unfolding Decaps_KeyCheck
+Decaps_KeyCheck-law p dk = refl
+
+-- §7.1 to §7.3, Algorithms 19 to 21, given what they call.
+pub KeyGen-law-tape : (p : ParameterSet) (tape : RandomTape) →
+    KeyGen p tape ≡
+      (let keys = KeyGen_internal p (readBytes tape 32).0 (readBytes (readBytes tape 32).1 32).0 in
+       (keys.0, keys.1, (readBytes (readBytes tape 32).1 32).1))
+unfolding KeyGen
+KeyGen-law-tape p tape = refl
+
+unfoldable pub Encaps_parts : Bool → List ℕ × List ℕ → RandomTape → Option (List ℕ × List ℕ × RandomTape)
+Encaps_parts ok Kc tape = cond ok (some (Kc.0, Kc.1, tape)) none
+
+pub Encaps-law : (p : ParameterSet) (ek : List ℕ) (tape : RandomTape) →
+    Encaps p ek tape ≡
+      Encaps_parts (Encaps_KeyCheck p ek) (Encaps_internal p ek (readBytes tape 32).0) (readBytes tape 32).1
+unfolding Encaps Encaps_parts
+Encaps-law p ek tape = refl
+
+unfoldable pub Decaps_parts : Bool → List ℕ → Option (List ℕ)
+Decaps_parts ok K = cond ok (some K) none
+
+pub Decaps-law : (p : ParameterSet) (dk c : List ℕ) →
+    Decaps p dk c ≡ Decaps_parts (Decaps_KeyCheck p dk) (Decaps_internal p dk c)
+unfolding Decaps Decaps_parts
+Decaps-law p dk c = refl
