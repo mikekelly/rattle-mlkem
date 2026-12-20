@@ -182,3 +182,15 @@ rows_done cur old T i = (length cur ≡ length old)
 -- What vector_compress_and_encode has written after i polynomials: their encodings, one after another.
 abbrev pub encoded_prefix : ℕ → ℕ → List PolyElementValue → List ℕ
 encoded_prefix d i src = concat (map (λ f. ByteEncode d (compressed d f)) (take i (polys src)))
+
+-- matrix_transpose's loop: entry (r, c) has been swapped with (c, r) when r or c is below i, or
+-- when the pair is (i, c) or (c, i) for i < c < j. swap_idx is where entry (r, c) now comes from.
+abbrev pub swapped_at : ℕ → ℕ → ℕ → ℕ → Bool
+swapped_at i j r c = (ltb r i || ltb c i) || ((eqb r i && (ltb i c && ltb c j)) || (eqb c i && (ltb i r && ltb r j)))
+
+abbrev pub swap_idx : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+swap_idx n i j r c = cond (swapped_at i j r c) (c * n + r) (r * n + c)
+
+abbrev pub transposed_upto : ℕ → List PolyElementValue → List PolyElementValue → ℕ → ℕ → Type 0
+transposed_upto n old cur i j = (length cur ≡ n * n)
+  × ((r c : ℕ) → r < n → c < n → get_or (polys cur) (r * n + c) [] ≡ get_or (polys old) (swap_idx n i j r c) [])

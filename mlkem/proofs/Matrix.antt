@@ -21,8 +21,9 @@ from Rattle.fips203.specs.Fips203 use
     MulVectorNTT, MulVectorNTT_i, MulVectorNTT_j, MultiplyNTTs, add_q, innerProductNTT, innerProductNTT_i, mat_at, mul_q,
     poly_add, poly_scalar_mul, poly_zero, vec_add, vec_at, vec_zero
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
-from Rattle.mlkem.specs use acc_le, inner_prefix, matrix, polys, rows_done
-from Rattle.mlkem.crate.proofs.Lemmas use acc_le-grow
+from Rattle.mlkem.specs use acc_le, inner_prefix, matrix, polys, rows_done, swap_idx, swapped_at, transposed_upto
+from native.Nat use add-mul-div_right, div-eq_of_lt
+from Rattle.mlkem.crate.proofs.Lemmas use acc_le-grow, mul_next_le
 from Rattle.mlkem.crate.proofs.Multiply use zip_with-at, zip_with-length
 from Rattle.mlkem.crate.proofs.Vectors use MultiplyNTTs-length, inner-length, polys-at, prefix-at
 from Rattle.mlkem.crate.proofs.Encoding use get_or-of-at
@@ -30,7 +31,8 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
 from Rattle.mlkem.crate.needs use
     ntt-poly_element_mul_and_accumulate_aux-returns-clause-product-goal,
     ntt-matrix_vector_mont_mul_and_add-loop-j-init-goal, ntt-matrix_vector_mont_mul_and_add-loop-j-preserved-goal,
-    ntt-matrix_vector_mont_mul_and_add-loop-i-preserved-goal, ntt-matrix_vector_mont_mul_and_add-returns-goal
+    ntt-matrix_vector_mont_mul_and_add-loop-i-preserved-goal, ntt-matrix_vector_mont_mul_and_add-returns-goal,
+    ntt-matrix_transpose-loop-j-preserved-goal
 
 -- The twin's of_fn.
 pub get_or-indices : (s n i : ℕ) → i < n → get_or (indices s n) i 0 ≡ s + i
@@ -270,3 +272,130 @@ ntt-matrix_vector_mont_mul_and_add-returns known =
   let lT : length T ≡ n = of_fn-length n (λ r. poly_add (vec_at (polys dst0) r) (vec_at (map G MV) r)) in
   ap polys known.end-pv_dst
     ∙ ext_get_or [] (polys dst) T (lD ∙ sym lT) (λ r lt. inv.2.1 r (omega (lt, lD, all_i)))
+
+-- matrix_transpose: the swaps reach every pair (r, c) with r < c once.
+
+-- Entry (r, c) of an n-column layout is at r·n + c, and no other entry is.
+pub idx-inj : (n r c r2 c2 : ℕ) → c < n → c2 < n → r * n + c ≡ r2 * n + c2 → (r ≡ r2) × (c ≡ c2)
+idx-inj n r c r2 c2 lc lc2 e =
+  let pos : 0 < n = omega lc in
+  let d1 : (c + r * n) / n ≡ r = add-mul-div_right c r pos ∙ ap (λ v. v + r) (div-eq_of_lt lc) ∙ omega in
+  let d2 : (c2 + r2 * n) / n ≡ r2 = add-mul-div_right c2 r2 pos ∙ ap (λ v. v + r2) (div-eq_of_lt lc2) ∙ omega in
+  let swap1 : c + r * n ≡ c2 + r2 * n = omega e in
+  let rr : r ≡ r2 = sym d1 ∙ ap (λ v. v / n) swap1 ∙ d2 in
+  (rr, omega (e, ap (λ v. v * n) rr))
+
+-- The pair (i, j) and its mirror, at the step that swaps them.
+pub swap-ij : (n i j : ℕ) → i < j → swap_idx n i j j i ≡ j * n + i
+swap-ij n i j lt =
+  let f : swapped_at i j j i ≡ false = grind lt in
+  rw f refl
+
+pub swap-ij-next : (n i j : ℕ) → i < j → swap_idx n i (j + 1) i j ≡ j * n + i
+swap-ij-next n i j lt =
+  let t : swapped_at i (j + 1) i j ≡ true = grind lt in
+  rw t refl
+
+pub swap-ji : (n i j : ℕ) → i < j → swap_idx n i j i j ≡ i * n + j
+swap-ji n i j lt =
+  let f : swapped_at i j i j ≡ false = grind lt in
+  rw f refl
+
+pub swap-ji-next : (n i j : ℕ) → i < j → swap_idx n i (j + 1) j i ≡ i * n + j
+swap-ji-next n i j lt =
+  let t : swapped_at i (j + 1) j i ≡ true = grind lt in
+  rw t refl
+
+-- Every other entry is where it was.
+pub swap-other : (n i j r c : ℕ) → i < j → ¬ ((r ≡ i) × (c ≡ j)) → ¬ ((r ≡ j) × (c ≡ i))
+  → swap_idx n i j r c ≡ swap_idx n i (j + 1) r c
+swap-other n i j r c lt not_ij not_ji =
+  let same : swapped_at i j r c ≡ swapped_at i (j + 1) r c =
+    let cr : (r ≡ j) ⊎ (r ≢ j) = omega in
+    let cc : (c ≡ j) ⊎ (c ≢ j) = omega in
+    elim cc [
+      inl cj ↦
+        let rne : r ≢ i = λ e. not_ij (e, cj) in
+        let ri : eqb r i ≡ false = grind rne in
+        let ci : eqb c i ≡ false = grind (cj, lt) in
+        rw (ri, ci) refl
+    | inr cn ↦ elim cr [
+        inl rj ↦
+          let cne : c ≢ i = λ e. not_ji (rj, e) in
+          let ci : eqb c i ≡ false = grind cne in
+          let ri : eqb r i ≡ false = grind (rj, lt) in
+          rw (ri, ci) refl
+      | inr rn ↦
+          let a : ltb c (j + 1) ≡ ltb c j = grind cn in
+          let b : ltb r (j + 1) ≡ ltb r j = grind rn in
+          rw (a, b) refl
+      ]
+    ] in
+  ap (λ s. cond s (c * n + r) (r * n + c)) same
+
+pub ntt-matrix_transpose-loop-j-preserved {𝓁} : ntt-matrix_transpose-loop-j-preserved-goal {𝓁}
+ntt-matrix_transpose-loop-j-preserved known =
+  let inv = known.loop-j.invariant in
+  let n = known.n_rows.result in
+  let i = known.loop-i.i in
+  let j = known.loop-j.j in
+  let cur = known.loop-j.pm_src in
+  let old = known.args.pm_src.old in
+  let sw = known.swap.ensures.value in
+  let x = sw.0 in
+  let y = sw.1 in
+  let a = i * n + j in
+  let b = j * n + i in
+  let ij : i < j = omega known.loop-j.is-between.0 in
+  let jn : j < n = known.loop-j-test.is in
+  let i_n : i < n = omega (ij, jn) in
+  let P = polys cur in
+  let ps : polys known.borrow-swap.new ≡ set (set P a y.c) b x.c =
+    ap polys sw.4 ∙ map-set (λ (q : PolyElementValue). q.c) (set cur a y) b x
+      ∙ ap (λ l. set l b x.c) (map-set (λ (q : PolyElementValue). q.c) cur a y) in
+  let lP : length P ≡ n * n = length-map cur (λ (q : PolyElementValue). q.c) ∙ inv.0 in
+  let la : a < n * n = omega (mul_next_le i n n i_n, jn) in
+  let lb : b < n * n = omega (mul_next_le j n n jn, i_n) in
+  let xa : get_or P a [] ≡ x.c = polys-at cur a x sw.2 in
+  let yb : get_or P b [] ≡ y.c = polys-at cur b y sw.3 in
+  let entries : (r c : ℕ) → r < n → c < n
+      → get_or (polys known.borrow-swap.new) (r * n + c) [] ≡ get_or (polys old) (swap_idx n i (j + 1) r c) [] =
+    λ r c lr lc.
+      let p = r * n + c in
+      let at_new : get_or (polys known.borrow-swap.new) p [] ≡ get_or (set (set P a y.c) b x.c) p [] = ap (λ l. get_or l p []) ps in
+      let cb : (p ≡ b) ⊎ ((p < b) ⊎ (b < p)) = omega in
+      elim cb [
+        inl pb ↦
+          let rc = idx-inj n r c j i lc i_n pb in
+          at_new ∙ ap (λ q. get_or (set (set P a y.c) b x.c) q []) pb
+            ∙ get_or-set_same (set P a y.c) b x.c [] (omega (lb, lP, length-set P a y.c))
+            ∙ sym xa ∙ inv.1 i j i_n jn
+            ∙ ap (λ q. get_or (polys old) q []) (swap-ji n i j ij ∙ sym (swap-ji-next n i j ij))
+            ∙ ap (λ v. get_or (polys old) (swap_idx n i (j + 1) v i) []) (sym rc.0)
+            ∙ ap (λ v. get_or (polys old) (swap_idx n i (j + 1) r v) []) (sym rc.1)
+      | inr pnb ↦
+          let nb : b ≢ p = λ e. elim pnb [ inl l ↦ absurd (omega (e, l)) | inr g ↦ absurd (omega (e, g)) ] in
+          let off_b : get_or (set (set P a y.c) b x.c) p [] ≡ get_or (set P a y.c) p [] = get_or-set-ne (set P a y.c) b p x.c [] nb in
+          let ca : (p ≡ a) ⊎ ((p < a) ⊎ (a < p)) = omega in
+          elim ca [
+            inl pa ↦
+              let rc = idx-inj n r c i j lc jn pa in
+              at_new ∙ off_b ∙ ap (λ q. get_or (set P a y.c) q []) pa
+                ∙ get_or-set_same P a y.c [] (omega (la, lP))
+                ∙ sym yb ∙ inv.1 j i jn i_n
+                ∙ ap (λ q. get_or (polys old) q []) (swap-ij n i j ij ∙ sym (swap-ij-next n i j ij))
+                ∙ ap (λ v. get_or (polys old) (swap_idx n i (j + 1) v j) []) (sym rc.0)
+                ∙ ap (λ v. get_or (polys old) (swap_idx n i (j + 1) r v) []) (sym rc.1)
+          | inr pna ↦
+              let na : a ≢ p = λ e. elim pna [ inl l ↦ absurd (omega (e, l)) | inr g ↦ absurd (omega (e, g)) ] in
+              let not_ij : ¬ ((r ≡ i) × (c ≡ j)) =
+                λ h. na (sym (ap (λ v. v * n + c) h.0 ∙ ap (λ v. i * n + v) h.1)) in
+              let not_ji : ¬ ((r ≡ j) × (c ≡ i)) =
+                λ h. nb (sym (ap (λ v. v * n + c) h.0 ∙ ap (λ v. j * n + v) h.1)) in
+              at_new ∙ off_b ∙ get_or-set-ne P a p y.c [] na ∙ inv.1 r c lr lc
+                ∙ ap (λ q. get_or (polys old) q []) (swap-other n i j r c ij not_ij not_ji)
+          ]
+      ] in
+  let next : (j + 1) % address_space known.target ≡ j + 1 =
+    rw known.wide_words.address_space (omega (known.loop-j-test.is, known.n_rows.range)) in
+  rw next (known.borrow-swap.length ∙ inv.0, entries)

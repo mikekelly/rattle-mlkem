@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.mlkem.crate.given use
-    ntt-vector_set_zero-given, ntt-vector_compress_and_encode-given, ntt-vector_decode_and_decompress-given,
+    ntt-matrix_transpose-given, ntt-vector_set_zero-given, ntt-vector_compress_and_encode-given, ntt-vector_decode_and_decompress-given,
     ntt-vector_ntt-given, ntt-vector_intt_and_mul_r-given, ntt-vector_mul_r-given,
     common-wipe_slice-given, common-wipe_slice_u16-given, common-wipe_slice_u32-given,
     ntt-poly_element_add_in_place-given, ntt-poly_element_intt_and_mul_r-given,
@@ -15,7 +15,7 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
 from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
-    encoded_prefix, inner_prefix, layer_rest, matrix, polys, reduced, rows_done, reduced_below, same_from, vec_mapped, zero_below, zeta_at
+    encoded_prefix, inner_prefix, transposed_upto, layer_rest, matrix, polys, reduced, rows_done, reduced_below, same_from, vec_mapped, zero_below, zeta_at
 from native.List use get_or
 from Rattle.fips202.specs.Fips202 use of_fn
 from Rattle.fips203.specs.Fips203 use vec_zero
@@ -247,4 +247,11 @@ ntt-vector_decode_and_decompress = record {
 abbrev pub ntt-vector_set_zero {𝓁} : ntt-vector_set_zero-given {𝓁, _}
 ntt-vector_set_zero = record {
   loop-i = λ now. rows_done now.pv_src.old now.args.pv_src.old (vec_zero (length now.args.pv_src.old)) now.i;
+}
+
+-- The pairs that the loops have reached are swapped (specs.transposed_upto).
+abbrev pub ntt-matrix_transpose {𝓁} : ntt-matrix_transpose-given {𝓁, _}
+ntt-matrix_transpose = record {
+  loop-i = λ now. transposed_upto now.n_rows now.args.pm_src.old now.pm_src.old now.i now.i;
+  loop-j = λ now. transposed_upto now.n_rows now.args.pm_src.old now.pm_src.old now.i now.j;
 }

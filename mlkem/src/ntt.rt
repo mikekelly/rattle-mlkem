@@ -768,6 +768,7 @@ pub(crate) fn poly_element_sample_cbd_from_bytes(
 pub(crate) fn matrix_transpose(pm_src: &mut [PolyElement], n_rows: u8)
     requires { (2 ≤ n_rows) × (n_rows ≤ 4) }
     requires { length pm_src.old ≡ n_rows * n_rows }
+    ensures { specs.matrix n_rows pm_src.new ≡ fips.transpose n_rows (specs.matrix n_rows pm_src.old) }
 {
     let n_rows = n_rows as usize;
 
