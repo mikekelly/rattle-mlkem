@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Common ⦃this_target : ThisTarget⦄ where
+
+-- Answers for src/common.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.mlkem.crate.proofs.Lemmas use all_zero-of-zero_below
+from Rattle.mlkem.crate.needs use
+    common-wipe_slice-returns-goal, common-wipe_slice_u16-returns-goal, common-wipe_slice_u32-returns-goal
+
+pub common-wipe_slice-returns {𝓁} : common-wipe_slice-returns-goal {𝓁}
+common-wipe_slice-returns known =
+  rw known.end-pb_dst (all_zero-of-zero_below known.loop-i.pb_dst known.loop-i.i known.loop-i.invariant.1
+    (omega (known.len.ensures.value, known.loop-i-test.is)))
+
+pub common-wipe_slice_u16-returns {𝓁} : common-wipe_slice_u16-returns-goal {𝓁}
+common-wipe_slice_u16-returns known =
+  rw known.end-pb_dst (all_zero-of-zero_below known.loop-i.pb_dst known.loop-i.i known.loop-i.invariant.1
+    (omega (known.len.ensures.value, known.loop-i-test.is)))
+
+pub common-wipe_slice_u32-returns {𝓁} : common-wipe_slice_u32-returns-goal {𝓁}
+common-wipe_slice_u32-returns known =
+  rw known.end-pb_dst (all_zero-of-zero_below known.loop-i.pb_dst known.loop-i.i known.loop-i.invariant.1
+    (omega (known.len.ensures.value, known.loop-i-test.is)))

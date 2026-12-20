@@ -59,3 +59,13 @@ acc_le pa n = (k v : ℕ) → get_elem? pa k ≡ Some v → v ≤ n * acc_bound 
 -- Each entry grew by at most one such sum.
 abbrev pub acc_grows : List ℕ → List ℕ → Type 0
 acc_grows old new = (k a b : ℕ) → get_elem? old k ≡ Some a → get_elem? new k ≡ Some b → b ≤ a + acc_bound k
+
+-- The entries before n are zero (a wipe's loop).
+abbrev pub zero_below : List ℕ → ℕ → Type 0
+zero_below xs n = (j v : ℕ) → j < n → get_elem? xs j ≡ Some v → v ≡ 0
+
+-- poly_element_mul_and_accumulate's loop: the entries before n have grown by at most one sum,
+-- and the others are as they were.
+abbrev pub acc_partial : List ℕ → List ℕ → ℕ → Type 0
+acc_partial old cur n = (k a b : ℕ) → get_elem? old k ≡ Some a → get_elem? cur k ≡ Some b
+  → ((n ≤ k) → b ≡ a) × ((k < n) → b ≤ a + acc_bound k)

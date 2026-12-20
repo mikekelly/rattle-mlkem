@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tables ⦃this_target : ThisTarget⦄ where
+
+-- Facts about ntt.rt's constant tables, by computation.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.mlkem.crate.proofs.Lemmas use all_lt, all_lt-at
+from Rattle.mlkem.crate.contracts use ntt-ZETA_BIT_REV_TIMES_R-value
+
+pub zeta_lt_q {𝓁} : (k v : ℕ) → get_elem? (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) k ≡ Some v → v < 3329
+unfolding all_lt
+zeta_lt_q k v at = all_lt-at (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) 3329 k v refl at

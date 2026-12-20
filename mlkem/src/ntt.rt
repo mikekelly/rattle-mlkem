@@ -283,7 +283,7 @@ fn poly_element_ntt_layer_generic(pe_src: &mut PolyElement, mut k: usize, len: u
 }
 
 fn poly_element_intt_layer_generic(pe_src: &mut PolyElement, mut k: usize, len: usize)
-    requires { (2 ≤ len) × ((k + 1) * len ≡ 256) }
+    requires { (2 ≤ len) × (k < 128) × ((k + 1) * len ≡ 256) × ((k + 1) % 2 ≡ 0) }
 {
     // for start in (0usize..256).step_by(2*len)
     let mut start: usize = 0;
@@ -316,7 +316,7 @@ fn poly_element_ntt_layer(pe_src: &mut PolyElement, k: usize, len: usize)
 
 #[inline(always)]
 fn poly_element_intt_layer(pe_src: &mut PolyElement, k: usize, len: usize)
-    requires { (2 ≤ len) × ((k + 1) * len ≡ 256) }
+    requires { (2 ≤ len) × (k < 128) × ((k + 1) * len ≡ 256) × ((k + 1) % 2 ≡ 0) }
 {
     poly_element_intt_layer_generic(pe_src, k, len);
 }

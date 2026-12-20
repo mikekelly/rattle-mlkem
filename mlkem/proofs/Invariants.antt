@@ -1,11 +1,76 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.mlkem.crate.given use poly_element_add_in_place-given
-from Rattle.mlkem.specs use reduced
-from RattleGenerated.Prelude use length, ◌≡◌
+from Rattle.mlkem.crate.given use
+    common-wipe_slice-given, common-wipe_slice_u16-given, common-wipe_slice_u32-given,
+    ntt-poly_element_add_in_place-given, ntt-poly_element_intt_and_mul_r-given,
+    ntt-poly_element_intt_layer_generic-given, ntt-poly_element_mul_r-given,
+    ntt-poly_element_mul_and_accumulate-given, ntt-poly_element_ntt_layer_generic-given,
+    ntt-poly_element_sub_from_in_place-given
+from Rattle.mlkem.specs use acc_partial, reduced, zero_below
+from RattleGenerated.Prelude use length, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌
 
-abbrev pub poly_element_add_in_place {𝓁} : poly_element_add_in_place-given {𝓁, _}
-poly_element_add_in_place = record {
+abbrev pub common-wipe_slice {𝓁} : common-wipe_slice-given {𝓁, _}
+common-wipe_slice = record {
+  loop-i = λ now. (now.i ≤ length now.pb_dst.old) × zero_below now.pb_dst.old now.i;
+  loop-i-measure = λ now. length now.pb_dst - now.i;
+}
+
+abbrev pub common-wipe_slice_u16 {𝓁} : common-wipe_slice_u16-given {𝓁, _}
+common-wipe_slice_u16 = record {
+  loop-i = λ now. (now.i ≤ length now.pb_dst.old) × zero_below now.pb_dst.old now.i;
+  loop-i-measure = λ now. length now.pb_dst - now.i;
+}
+
+abbrev pub common-wipe_slice_u32 {𝓁} : common-wipe_slice_u32-given {𝓁, _}
+common-wipe_slice_u32 = record {
+  loop-i = λ now. (now.i ≤ length now.pb_dst.old) × zero_below now.pb_dst.old now.i;
+  loop-i-measure = λ now. length now.pb_dst - now.i;
+}
+
+-- Block b of the layer starts at b * 2 * len and uses twiddle factor k + b.
+abbrev pub ntt-poly_element_ntt_layer_generic {𝓁} : ntt-poly_element_ntt_layer_generic-given {𝓁, _}
+ntt-poly_element_ntt_layer_generic = record {
+  loop-start = λ now.
+      (now.args.k ≤ now.k) × (now.start ≡ (now.k - now.args.k) * (2 * now.args.len))
+    × (now.start ≤ 256) × reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+  loop-start-measure = λ now. 256 - now.start;
+  loop-j = λ now. reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+}
+
+-- Block b of the layer starts at b * 2 * len and uses twiddle factor k - b.
+abbrev pub ntt-poly_element_intt_layer_generic {𝓁} : ntt-poly_element_intt_layer_generic-given {𝓁, _}
+ntt-poly_element_intt_layer_generic = record {
+  loop-start = λ now.
+      (now.k ≤ now.args.k) × (now.start ≡ (now.args.k - now.k) * (2 * now.args.len))
+    × (now.start ≤ 256) × reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+  loop-start-measure = λ now. 256 - now.start;
+  loop-j = λ now. reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+}
+
+-- The in-place loops over coefficients: each writes a coefficient below Q.
+abbrev pub ntt-poly_element_mul_r {𝓁} : ntt-poly_element_mul_r-given {𝓁, _}
+ntt-poly_element_mul_r = record {
   loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+}
+
+abbrev pub ntt-poly_element_add_in_place {𝓁} : ntt-poly_element_add_in_place-given {𝓁, _}
+ntt-poly_element_add_in_place = record {
+  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+}
+
+abbrev pub ntt-poly_element_sub_from_in_place {𝓁} : ntt-poly_element_sub_from_in_place-given {𝓁, _}
+ntt-poly_element_sub_from_in_place = record {
+  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+}
+
+abbrev pub ntt-poly_element_intt_and_mul_r {𝓁} : ntt-poly_element_intt_and_mul_r-given {𝓁, _}
+ntt-poly_element_intt_and_mul_r = record {
+  loop-i = λ now. reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+}
+
+-- Pairs before i have grown by one product each; the rest are as on entry.
+abbrev pub ntt-poly_element_mul_and_accumulate {𝓁} : ntt-poly_element_mul_and_accumulate-given {𝓁, _}
+ntt-poly_element_mul_and_accumulate = record {
+  loop-i = λ now. (length now.pa_dst.old ≡ 256) × acc_partial now.args.pa_dst.old now.pa_dst.old (2 * now.i);
 }

@@ -1,0 +1,197 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ntt ⦃this_target : ThisTarget⦄ where
+
+-- Answers for src/ntt.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.mlkem.crate.proofs.Lemmas use
+    acc_bound-even, acc_bound-odd, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
+    coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
+from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
+from native.Bits use bit_and-two-pow-sub-one, bit_laws
+from native.Nat use mul-le-mul
+from RattleLanguage.Target use address_space
+from Rattle.mlkem.specs use acc_bound
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal,
+    ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-2-goal,
+    ntt-poly_element_ntt_layer_generic-mont_mul-c1_times_twiddle-requires-clause-unnamed-1-goal,
+    ntt-poly_element_ntt_layer_generic-loop-start-preserved-goal,
+    ntt-mont_mul-prove-goal,
+    ntt-poly_element_intt_layer_generic-overflow_sub-k-goal,
+    ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-goal,
+    ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-2-goal,
+    ntt-poly_element_intt_layer_generic-loop-start-preserved-goal,
+    ntt-poly_element_mul_and_accumulate-prove-goal,
+    ntt-poly_element_mul_and_accumulate-prove-2-goal,
+    ntt-poly_element_mul_and_accumulate-prove-3-goal,
+    ntt-poly_element_mul_and_accumulate-prove-5-goal,
+    ntt-poly_element_mul_and_accumulate-prove-6-goal,
+    ntt-poly_element_mul_and_accumulate-prove-8-goal,
+    ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal
+
+pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
+ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c known =
+  let inv = known.loop-start.invariant in
+  let L = 2 * known.args.len in
+  let ends = block_step (known.loop-start.k - known.args.k) known.args.k L
+    (omega (inv.1, known.requires.1, known.loop-start-test.is)) in
+  omega (ends, inv.1, known.requires.1, known.loop-j-test.is)
+
+pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-2 {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-2-goal {𝓁}
+ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-2 known =
+  let inv = known.loop-start.invariant in
+  let L = 2 * known.args.len in
+  let ends = block_step (known.loop-start.k - known.args.k) known.args.k L
+    (omega (inv.1, known.requires.1, known.loop-start-test.is)) in
+  omega (ends, inv.1, known.requires.1, known.loop-j-test.is)
+
+pub ntt-poly_element_ntt_layer_generic-mont_mul-c1_times_twiddle-requires-clause-unnamed-1 {𝓁} : ntt-poly_element_ntt_layer_generic-mont_mul-c1_times_twiddle-requires-clause-unnamed-1-goal {𝓁}
+ntt-poly_element_ntt_layer_generic-mont_mul-c1_times_twiddle-requires-clause-unnamed-1 known =
+  let a_ok : known.c1.result < 3329 =
+    known.loop-j.invariant.0 (known.loop-start.start + known.loop-j.j + known.args.len) known.c1.result
+      (rw known.c1.is known.element-pe_src-c-2.is) in
+  (a_ok, zeta_lt_q {𝓁} known.loop-start.k known.twiddle_factor.result (rw known.twiddle_factor.is known.element-value.is))
+
+pub ntt-poly_element_ntt_layer_generic-loop-start-preserved {𝓁} : ntt-poly_element_ntt_layer_generic-loop-start-preserved-goal {𝓁}
+ntt-poly_element_ntt_layer_generic-loop-start-preserved known =
+  let inv = known.loop-start.invariant in
+  let L = 2 * known.args.len in
+  let ends = block_step (known.loop-start.k - known.args.k) known.args.k L
+    (omega (inv.1, known.requires.1, known.loop-start-test.is)) in
+  let next = block_next known.loop-start.k known.args.k L inv.0 in
+  ( omega (known.k.is, inv.0)
+  , grind only (known.start.is, known.k.is, inv.1, next)
+  , omega (known.start.is, inv.1, ends, known.requires.1)
+  , known.loop-j.invariant.0
+  , known.loop-j.invariant.1
+  )
+
+pub ntt-mont_mul-prove {𝓁} : ntt-mont_mul-prove-goal {𝓁}
+ntt-mont_mul-prove known =
+  let mask : known.inv.result ≡ (known.args.a * ((known.args.b * 3327) % 65536)) % 65536 =
+    grind (known.inv.is, known.requires.mont.1, bit_laws) in
+  rw (known.res-2.is, known.res.is, mask) (mont_exact known.args.a known.args.b)
+
+pub ntt-poly_element_intt_layer_generic-overflow_sub-k {𝓁} : ntt-poly_element_intt_layer_generic-overflow_sub-k-goal {𝓁}
+ntt-poly_element_intt_layer_generic-overflow_sub-k known =
+  let inv = known.loop-start.invariant in
+  (intt_blocks known.args.k known.loop-start.k known.args.len known.loop-start.start inv.0 inv.1
+    known.loop-start-test.is known.requires.2 known.requires.3).0
+
+pub ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
+ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c known =
+  let inv = known.loop-start.invariant in
+  let ends = (intt_blocks known.args.k known.loop-start.k known.args.len known.loop-start.start inv.0 inv.1
+    known.loop-start-test.is known.requires.2 known.requires.3).1 in
+  omega (ends, known.loop-j-test.is)
+
+pub ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-2 {𝓁} : ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-2-goal {𝓁}
+ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-2 known =
+  let inv = known.loop-start.invariant in
+  let ends = (intt_blocks known.args.k known.loop-start.k known.args.len known.loop-start.start inv.0 inv.1
+    known.loop-start-test.is known.requires.2 known.requires.3).1 in
+  omega (ends, known.loop-j-test.is)
+
+pub ntt-poly_element_intt_layer_generic-loop-start-preserved {𝓁} : ntt-poly_element_intt_layer_generic-loop-start-preserved-goal {𝓁}
+ntt-poly_element_intt_layer_generic-loop-start-preserved known =
+  let inv = known.loop-start.invariant in
+  let blocks = intt_blocks known.args.k known.loop-start.k known.args.len known.loop-start.start inv.0 inv.1
+    known.loop-start-test.is known.requires.2 known.requires.3 in
+  let next = intt_next known.args.k known.loop-start.k (2 * known.args.len) inv.0 blocks.0 in
+  ( omega (known.k.is, inv.0, blocks.0)
+  , grind only (known.start.is, known.k.is, inv.1, next)
+  , omega (known.start.is, blocks.1)
+  , known.loop-j.invariant.0
+  , known.loop-j.invariant.1
+  )
+
+pub ntt-poly_element_mul_and_accumulate-prove {𝓁} : ntt-poly_element_mul_and_accumulate-prove-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-prove known =
+  let inv = known.loop-i.invariant in
+  let at_old = acc_partial-unchanged known.args.pa_dst.old known.loop-i.pa_dst (2 * known.loop-i.i) (2 * known.loop-i.i)
+    known.element-pa_dst.value inv.1 (omega (known.ranges.pa_dst-length, inv.0)) (omega) known.element-pa_dst.is in
+  let le : known.element-pa_dst.value ≤ 3 * acc_bound (2 * known.loop-i.i) =
+    known.requires (2 * known.loop-i.i) known.element-pa_dst.value at_old in
+  omega (le, acc_bound-even known.loop-i.i)
+
+pub ntt-poly_element_mul_and_accumulate-prove-2 {𝓁} : ntt-poly_element_mul_and_accumulate-prove-2-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-prove-2 known =
+  let inv = known.loop-i.invariant in
+  let at_old = acc_partial-unchanged known.args.pa_dst.old known.loop-i.pa_dst (2 * known.loop-i.i) (2 * known.loop-i.i + 1)
+    known.element-pa_dst-2.value inv.1 (omega (known.ranges.pa_dst-length, inv.0)) (omega) known.element-pa_dst-2.is in
+  let le : known.element-pa_dst-2.value ≤ 3 * acc_bound (2 * known.loop-i.i + 1) =
+    known.requires (2 * known.loop-i.i + 1) known.element-pa_dst-2.value at_old in
+  omega (le, acc_bound-odd known.loop-i.i)
+
+pub ntt-poly_element_mul_and_accumulate-prove-3 {𝓁} : ntt-poly_element_mul_and_accumulate-prove-3-goal {𝓁}
+unfolding first_step
+ntt-poly_element_mul_and_accumulate-prove-3 known =
+  let a1_ok : known.a1.result < 3329 =
+    coeff_lt _ _ _ _ known.ranges.pe_src1-invariant.reduced known.element-pe_src1-c-2.is known.a1.is in
+  let b1_ok : known.b1.result < 3329 =
+    coeff_lt _ _ _ _ known.ranges.pe_src2-invariant.reduced known.element-pe_src2-c-2.is known.b1.is in
+  let bound = first_step-bound known.a1.result known.b1.result a1_ok b1_ok in
+  let wrapped : known.wrapping_mul.result ≡ (known.a1b1.result * 3327) % 2 ^ 32 = known.wrapping_mul.ensures.value in
+  let masked : known.inv.result ≡ known.wrapping_mul.result % 65536 =
+    known.inv.is ∙ bit_and-two-pow-sub-one 16 known.wrapping_mul.result in
+  let inv_is : known.inv.result ≡ (known.a1b1.result * 3327) % 65536 = omega (wrapped, masked) in
+  omega (known.a1b1-2.is, inv_is, known.a1b1.is, bound)
+
+pub ntt-poly_element_mul_and_accumulate-prove-5 {𝓁} : ntt-poly_element_mul_and_accumulate-prove-5-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-prove-5 known =
+  let a0_ok : known.a0.result ≤ 3328 =
+    omega (coeff_lt _ _ _ _ known.ranges.pe_src1-invariant.reduced known.element-pe_src1-c.is known.a0.is) in
+  let b0_ok : known.b0.result ≤ 3328 =
+    omega (coeff_lt _ _ _ _ known.ranges.pe_src2-invariant.reduced known.element-pe_src2-c.is known.b0.is) in
+  let product : known.a0.result * known.b0.result ≤ 3328 * 3328 = mul-le-mul a0_ok b0_ok in
+  omega (known.a0b0-2.is, known.a0b0.is, product, known.prove-4)
+
+pub ntt-poly_element_mul_and_accumulate-prove-6 {𝓁} : ntt-poly_element_mul_and_accumulate-prove-6-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-prove-6 known =
+  let a0_ok : known.a0.result ≤ 3328 =
+    omega (coeff_lt _ _ _ _ known.ranges.pe_src1-invariant.reduced known.element-pe_src1-c.is known.a0.is) in
+  let a1_ok : known.a1.result ≤ 3328 =
+    omega (coeff_lt _ _ _ _ known.ranges.pe_src1-invariant.reduced known.element-pe_src1-c-2.is known.a1.is) in
+  let b0_ok : known.b0.result ≤ 3328 =
+    omega (coeff_lt _ _ _ _ known.ranges.pe_src2-invariant.reduced known.element-pe_src2-c.is known.b0.is) in
+  let b1_ok : known.b1.result ≤ 3328 =
+    omega (coeff_lt _ _ _ _ known.ranges.pe_src2-invariant.reduced known.element-pe_src2-c-2.is known.b1.is) in
+  let one : known.a0.result * known.b1.result ≤ 3328 * 3328 = mul-le-mul a0_ok b1_ok in
+  let two : known.a1.result * known.b0.result ≤ 3328 * 3328 = mul-le-mul a1_ok b0_ok in
+  omega (known.a0b1-2.is, known.a0b1.is, known.a1b0.is, one, two)
+
+pub ntt-poly_element_mul_and_accumulate-prove-8 {𝓁} : ntt-poly_element_mul_and_accumulate-prove-8-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-prove-8 known =
+  let inv = known.loop-i.invariant in
+  let at_old = acc_partial-unchanged known.args.pa_dst.old known.loop-i.pa_dst (2 * known.loop-i.i) (2 * known.loop-i.i + 1)
+    known.element-pa_dst-2.value inv.1 (omega (known.ranges.pa_dst-length, inv.0)) (omega) known.element-pa_dst-2.is in
+  let le : known.element-pa_dst-2.value ≤ 3 * acc_bound (2 * known.loop-i.i + 1) =
+    known.requires (2 * known.loop-i.i + 1) known.element-pa_dst-2.value at_old in
+  omega (le, acc_bound-odd known.loop-i.i, known.c1.is, known.prove-6)
+
+pub ntt-poly_element_mul_and_accumulate-loop-i-preserved {𝓁} : ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let grow0 : known.c0.result ≤ known.element-pa_dst.value + acc_bound (2 * i) =
+    omega (known.c0.is, known.prove-5, acc_bound-even i) in
+  let grow1 : known.c1.result ≤ known.element-pa_dst-2.value + acc_bound (2 * i + 1) =
+    omega (known.c1.is, known.prove-6, acc_bound-odd i) in
+  let step = acc_partial-step known.args.pa_dst.old known.loop-i.pa_dst (2 * i) known.element-pa_dst.value
+    known.element-pa_dst-2.value known.c0.result known.c1.result inv.1
+    (omega (known.ranges.pa_dst-length, inv.0)) known.element-pa_dst.is known.element-pa_dst-2.is grow0 grow1 in
+  let n_is : 2 * ((i + 1) % address_space known.target) ≡ 2 * i + 2 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  (grind (inv.0, lengths), rw n_is step)
