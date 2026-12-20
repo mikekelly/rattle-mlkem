@@ -13,6 +13,7 @@ pub mod Encode
 pub mod Decode
 pub mod Cbd
 pub mod NttSpec
+pub mod Multiply
 pub mod Common
 pub mod Tables
 pub mod Ntt

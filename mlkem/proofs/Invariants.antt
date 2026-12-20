@@ -12,9 +12,9 @@ from Rattle.mlkem.crate.given use
     ntt-matrix_vector_mont_mul_and_add-given, ntt-vector_mont_dot_product-given,
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
 from Rattle.mlkem.specs use
-    acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
+    acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
     layer_rest, reduced, reduced_below, same_from, zero_below, zeta_at
-from Rattle.fips203.specs.Fips203 use mul_q
+from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count
 from RattleGenerated.Prelude use ℕ, ◌/◌
@@ -93,10 +93,12 @@ ntt-poly_element_intt_and_mul_r = record {
     × same_from now.pe_src.old.c now.pe_src-initial.old.c now.i;
 }
 
--- Pairs before i have grown by one product each; the rest are as on entry.
+-- Pairs before i have grown by one product each, and by the twin's MultiplyNTTs in ℤ_q; the rest
+-- are as on entry.
 abbrev pub ntt-poly_element_mul_and_accumulate {𝓁} : ntt-poly_element_mul_and_accumulate-given {𝓁, _}
 ntt-poly_element_mul_and_accumulate = record {
-  loop-i = λ now. (length now.pa_dst.old ≡ 256) × acc_partial now.args.pa_dst.old now.pa_dst.old (2 * now.i);
+  loop-i = λ now. (length now.pa_dst.old ≡ 256) × acc_partial now.args.pa_dst.old now.pa_dst.old (2 * now.i)
+    × acc_adds_below now.args.pa_dst.old now.pa_dst.old (MultiplyNTTs now.pe_src1.now.c now.pe_src2.now.c) (2 * now.i);
 }
 
 -- Entries before i are reduced into pe_dst and zeroed; the rest are as on entry.

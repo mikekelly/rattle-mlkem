@@ -1,0 +1,164 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Multiply ⦃this_target : ThisTarget⦄ where
+
+-- poly_element_mul_and_accumulate (src/ntt.rt) against the twin's MultiplyNTTs and
+-- BaseCaseMultiply (Algorithms 11 and 12): each entry of the accumulator gains the twin's
+-- coefficient, in ℤ_q. The code reduces a1·b1 by one Montgomery step, a1b1·R⁻¹ up to a multiple of
+-- q, and multiplies it by the table's γ_i·R mod q, which gives a1·b1·γ_i in ℤ_q.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length-replicate, length-set, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+from native.Nat use mod-add-div
+from native.Bits use bit_and-two-pow-sub-one
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use BaseCaseMultiply, MultiplyNTTs, MultiplyNTTs_i, add_q, bitRev, poly_zero, ζ_pow
+from Rattle.mlkem.specs use acc_adds, acc_adds_below, acc_bound, gamma_at
+from Rattle.mlkem.crate.proofs.Lemmas use acc_bound-even, acc_bound-odd, acc_partial-step, acc_partial-unchanged, mont_exact
+from Rattle.mlkem.crate.proofs.Tables use gamma_twiddle
+from Rattle.mlkem.crate.proofs.Encoding use get_or-of-at
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal,
+    ntt-poly_element_mul_and_accumulate-returns-clause-product-goal
+
+-- The twin's MultiplyNTTs_i leaves the entries before 2·i0 as they were.
+pub Mi-keep : (n i0 : ℕ) (f g h : List ℕ) (k : ℕ) → k < 2 * i0 → get_or (MultiplyNTTs_i n i0 f g h) k 0 ≡ get_or h k 0
+Mi-keep zero i0 f g h k lt = refl
+Mi-keep (suc n) i0 f g h k lt =
+  let c = BaseCaseMultiply (get_or f (2 * i0) 0) (get_or f (2 * i0 + 1) 0) (get_or g (2 * i0) 0)
+            (get_or g (2 * i0 + 1) 0) (ζ_pow (2 * bitRev 7 i0 + 1)) in
+  let h1 = set h (2 * i0) c.0 in
+  Mi-keep n (suc i0) f g (set h1 (2 * i0 + 1) c.1) k (omega lt)
+    ∙ get_or-set-ne h1 (2 * i0 + 1) k c.1 0 (λ e. absurd (omega (e, lt)))
+    ∙ get_or-set-ne h (2 * i0) k c.0 0 (λ e. absurd (omega (e, lt)))
+
+-- And sets entries 2i and 2i + 1 to BaseCaseMultiply's pair, for i0 ≤ i < i0 + n.
+pub Mi-at : (n i0 : ℕ) (f g h : List ℕ) (i : ℕ) → i0 ≤ i → i < i0 + n → 2 * i + 1 < length h
+  → (get_or (MultiplyNTTs_i n i0 f g h) (2 * i) 0
+       ≡ (BaseCaseMultiply (get_or f (2 * i) 0) (get_or f (2 * i + 1) 0) (get_or g (2 * i) 0) (get_or g (2 * i + 1) 0) (ζ_pow (2 * bitRev 7 i + 1))).0)
+    × (get_or (MultiplyNTTs_i n i0 f g h) (2 * i + 1) 0
+       ≡ (BaseCaseMultiply (get_or f (2 * i) 0) (get_or f (2 * i + 1) 0) (get_or g (2 * i) 0) (get_or g (2 * i + 1) 0) (ζ_pow (2 * bitRev 7 i + 1))).1)
+Mi-at zero i0 f g h i low high room = absurd (omega (low, high))
+Mi-at (suc n) i0 f g h i low high room =
+  let c = BaseCaseMultiply (get_or f (2 * i0) 0) (get_or f (2 * i0 + 1) 0) (get_or g (2 * i0) 0)
+            (get_or g (2 * i0 + 1) 0) (ζ_pow (2 * bitRev 7 i0 + 1)) in
+  let h1 = set h (2 * i0) c.0 in
+  let h2 = set h1 (2 * i0 + 1) c.1 in
+  let cases : (i0 ≡ i) ⊎ (suc i0 ≤ i) = omega low in
+  elim cases [
+    inl same ↦
+      let first : get_or (MultiplyNTTs_i n (suc i0) f g h2) (2 * i0) 0 ≡ c.0 =
+        Mi-keep n (suc i0) f g h2 (2 * i0) (omega)
+          ∙ get_or-set-ne h1 (2 * i0 + 1) (2 * i0) c.1 0 (λ e. absurd (omega e))
+          ∙ get_or-set_same h (2 * i0) c.0 0 (omega (room, same)) in
+      let second : get_or (MultiplyNTTs_i n (suc i0) f g h2) (2 * i0 + 1) 0 ≡ c.1 =
+        Mi-keep n (suc i0) f g h2 (2 * i0 + 1) (omega)
+          ∙ get_or-set_same h1 (2 * i0 + 1) c.1 0 (omega (room, same, length-set h (2 * i0) c.0)) in
+      rw (← same) (first, second)
+  | inr later ↦
+      Mi-at n (suc i0) f g h2 i later (omega high) (omega (room, length-set h1 (2 * i0 + 1) c.1, length-set h (2 * i0) c.0))
+  ]
+
+-- Entries 2i and 2i + 1 of MultiplyNTTs(f, g).
+pub MultiplyNTTs-at : (f g : List ℕ) (i : ℕ) → i < 128
+  → (get_or (MultiplyNTTs f g) (2 * i) 0
+       ≡ (get_or f (2 * i) 0 * get_or g (2 * i) 0 + get_or f (2 * i + 1) 0 * get_or g (2 * i + 1) 0 * gamma_at i) % 3329)
+    × (get_or (MultiplyNTTs f g) (2 * i + 1) 0
+       ≡ (get_or f (2 * i) 0 * get_or g (2 * i + 1) 0 + get_or f (2 * i + 1) 0 * get_or g (2 * i) 0) % 3329)
+unfolding MultiplyNTTs gamma_at
+MultiplyNTTs-at f g i lt =
+  Mi-at 128 0 f g poly_zero i (omega) (omega lt) (omega (lt, length-replicate {A = ℕ} 256 0))
+
+-- One pair of the code: the even entry gains a0·b0 + (one Montgomery step of a1·b1) · (γ_i·R mod q),
+-- the odd one a0·b1 + a1·b0.
+pub acc-even : (acc a0 b0 a1 b1 X inv W Z γ c0 : ℕ) → X ≡ a1 * b1 → inv ≡ (X * 3327) % 65536
+  → W ≡ (X + inv * 3329) / 65536 → (Z * 169) % 3329 ≡ γ → c0 ≡ acc + (a0 * b0 + W * Z)
+  → c0 % 3329 ≡ add_q acc ((a0 * b0 + a1 * b1 * γ) % 3329)
+acc-even acc a0 b0 a1 b1 X inv W Z γ c0 eX einv eW table ec0 =
+  let exact = mont_exact X 1 in
+  let wq : W * 65536 ≡ X + inv * 3329 = omega (eW, einv, exact) in
+  let e1 : W * 65536 * Z ≡ (X + inv * 3329) * Z = ap (λ v. v * Z) wq in
+  let m = (Z * 169) / 3329 in
+  let e2 : Z * 169 ≡ γ + 3329 * m = sym (mod-add-div (Z * 169) 3329) ∙ ap (λ v. v + 3329 * m) table in
+  let e3 : X * (Z * 169) ≡ X * (γ + 3329 * m) = ap (λ v. X * v) e2 in
+  let g : a1 * b1 * γ ≡ X * γ = ap (λ v. v * γ) (sym eX) in
+  rw (ec0, g) (omega (e1, e3))
+
+pub acc-odd : (acc a0 b0 a1 b1 c1 : ℕ) → c1 ≡ acc + (a0 * b1 + a1 * b0)
+  → c1 % 3329 ≡ add_q acc ((a0 * b1 + a1 * b0) % 3329)
+acc-odd acc a0 b0 a1 b1 c1 ec1 = rw ec1 (omega)
+
+-- The loop's step for the entries before n + 2.
+pub acc_adds-step : (old cur h : List ℕ) (n x y : ℕ) → acc_adds_below old cur h n → n + 1 < length cur
+  → x % 3329 ≡ add_q (get_or old n 0) (get_or h n 0) → y % 3329 ≡ add_q (get_or old (n + 1) 0) (get_or h (n + 1) 0)
+  → acc_adds_below old (set (set cur n x) (n + 1) y) h (n + 2)
+acc_adds-step old cur h n x y before room ex ey k lt =
+  let cur1 = set cur n x in
+  let cases : (k < n) ⊎ ((k ≡ n) ⊎ (k ≡ n + 1)) = omega lt in
+  elim cases [
+    inl low ↦
+      rw (get_or-set-ne cur1 (n + 1) k y 0 (λ e. absurd (omega (e, low))), get_or-set-ne cur n k x 0 (λ e. absurd (omega (e, low))))
+        (before k low)
+  | inr rest ↦ elim rest [
+      inl here ↦
+        rw (here, get_or-set-ne cur1 (n + 1) n y 0 (λ e. absurd (omega e)), get_or-set_same cur n x 0 (omega room)) ex
+    | inr next ↦
+        rw (next, get_or-set_same cur1 (n + 1) y 0 (omega (room, length-set cur n x))) ey
+    ]
+  ]
+
+pub ntt-poly_element_mul_and_accumulate-loop-i-preserved {𝓁} : ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let old = known.args.pa_dst.old in
+  let cur = known.loop-i.pa_dst in
+  let f = known.args.pe_src1.now.c in
+  let g = known.args.pe_src2.now.c in
+  let h = MultiplyNTTs f g in
+  let grow0 : known.c0.result ≤ known.element-pa_dst.value + acc_bound (2 * i) =
+    omega (known.c0.is, known.prove-5, acc_bound-even i) in
+  let grow1 : known.c1.result ≤ known.element-pa_dst-2.value + acc_bound (2 * i + 1) =
+    omega (known.c1.is, known.prove-6, acc_bound-odd i) in
+  let lens : length old ≡ length cur = omega (known.ranges.pa_dst-length, inv.0) in
+  let step = acc_partial-step old cur (2 * i) known.element-pa_dst.value
+    known.element-pa_dst-2.value known.c0.result known.c1.result inv.1
+    lens known.element-pa_dst.is known.element-pa_dst-2.is grow0 grow1 in
+  -- The twin's entries, and the accumulator's on entry.
+  let fa0 : get_or f (2 * i) 0 ≡ known.a0.result = get_or-of-at f (2 * i) _ known.element-pe_src1-c.is ∙ sym known.a0.is in
+  let fa1 : get_or f (2 * i + 1) 0 ≡ known.a1.result = get_or-of-at f (2 * i + 1) _ known.element-pe_src1-c-2.is ∙ sym known.a1.is in
+  let gb0 : get_or g (2 * i) 0 ≡ known.b0.result = get_or-of-at g (2 * i) _ known.element-pe_src2-c.is ∙ sym known.b0.is in
+  let gb1 : get_or g (2 * i + 1) 0 ≡ known.b1.result = get_or-of-at g (2 * i + 1) _ known.element-pe_src2-c-2.is ∙ sym known.b1.is in
+  let o0 : get_or old (2 * i) 0 ≡ known.element-pa_dst.value =
+    get_or-of-at old (2 * i) _ (acc_partial-unchanged old cur (2 * i) (2 * i) known.element-pa_dst.value inv.1 lens (omega) known.element-pa_dst.is) in
+  let o1 : get_or old (2 * i + 1) 0 ≡ known.element-pa_dst-2.value =
+    get_or-of-at old (2 * i + 1) _ (acc_partial-unchanged old cur (2 * i) (2 * i + 1) known.element-pa_dst-2.value inv.1 lens (omega) known.element-pa_dst-2.is) in
+  let twin = MultiplyNTTs-at f g i known.loop-i-test.is in
+  let table : (known.element-value.value * 169) % 3329 ≡ gamma_at i = gamma_twiddle {𝓁} i known.element-value.value known.element-value.is in
+  let inv_is : known.inv.result ≡ (known.a1b1.result * 3327) % 65536 =
+    known.inv.is ∙ bit_and-two-pow-sub-one 16 known.wrapping_mul.result ∙ ap (λ v. v % 65536) known.wrapping_mul.ensures.value ∙ omega in
+  let even : known.c0.result % 3329 ≡ add_q (get_or old (2 * i) 0) (get_or h (2 * i) 0) =
+    acc-even known.element-pa_dst.value known.a0.result known.b0.result known.a1.result known.b1.result
+      known.a1b1.result known.inv.result known.a1b1-2.result known.element-value.value (gamma_at i) known.c0.result
+      known.a1b1.is inv_is known.a1b1-2.is table
+      (known.c0.is ∙ ap (λ v. known.element-pa_dst.value + v) (known.a0b0-2.is ∙ ap (λ v. v + known.a1b1zetapow.result) known.a0b0.is
+         ∙ ap (λ v. known.a0.result * known.b0.result + v) known.a1b1zetapow.is))
+      ∙ rw (o0, twin.0, fa0, fa1, gb0, gb1) refl in
+  let odd : known.c1.result % 3329 ≡ add_q (get_or old (2 * i + 1) 0) (get_or h (2 * i + 1) 0) =
+    acc-odd known.element-pa_dst-2.value known.a0.result known.b0.result known.a1.result known.b1.result known.c1.result
+      (known.c1.is ∙ ap (λ v. known.element-pa_dst-2.value + v) (known.a0b1-2.is ∙ ap (λ v. v + known.a1b0.result) known.a0b1.is
+         ∙ ap (λ v. known.a0.result * known.b1.result + v) known.a1b0.is))
+      ∙ rw (o1, twin.1, fa0, fa1, gb0, gb1) refl in
+  let adds = acc_adds-step old cur h (2 * i) known.c0.result known.c1.result inv.2 (omega (inv.0, known.loop-i-test.is)) even odd in
+  let n_is : 2 * ((i + 1) % address_space known.target) ≡ 2 * i + 2 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  (grind (inv.0, lengths), rw n_is step, rw n_is adds)
+
+pub ntt-poly_element_mul_and_accumulate-returns-clause-product {𝓁} :
+  ntt-poly_element_mul_and_accumulate-returns-clause-product-goal {𝓁}
+ntt-poly_element_mul_and_accumulate-returns-clause-product known k lt =
+  rw known.end-pa_dst (known.loop-i.invariant.2 k (omega (lt, known.loop-i-test.is)))

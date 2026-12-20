@@ -42,7 +42,6 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_mul_and_accumulate-prove-5-goal,
     ntt-poly_element_mul_and_accumulate-prove-6-goal,
     ntt-poly_element_mul_and_accumulate-prove-8-goal,
-    ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal,
     ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove-goal,
     ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-goal,
     ntt-poly_element_compress_and_encode-cast-coefficient-then-n_bits_per_coefficient-lt12-goal,
@@ -171,21 +170,6 @@ ntt-poly_element_mul_and_accumulate-prove-8 known =
   let le : known.element-pa_dst-2.value ≤ 3 * acc_bound (2 * known.loop-i.i + 1) =
     known.requires (2 * known.loop-i.i + 1) known.element-pa_dst-2.value at_old in
   omega (le, acc_bound-odd known.loop-i.i, known.c1.is, known.prove-6)
-
-pub ntt-poly_element_mul_and_accumulate-loop-i-preserved {𝓁} : ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal {𝓁}
-ntt-poly_element_mul_and_accumulate-loop-i-preserved known =
-  let inv = known.loop-i.invariant in
-  let i = known.loop-i.i in
-  let grow0 : known.c0.result ≤ known.element-pa_dst.value + acc_bound (2 * i) =
-    omega (known.c0.is, known.prove-5, acc_bound-even i) in
-  let grow1 : known.c1.result ≤ known.element-pa_dst-2.value + acc_bound (2 * i + 1) =
-    omega (known.c1.is, known.prove-6, acc_bound-odd i) in
-  let step = acc_partial-step known.args.pa_dst.old known.loop-i.pa_dst (2 * i) known.element-pa_dst.value
-    known.element-pa_dst-2.value known.c0.result known.c1.result inv.1
-    (omega (known.ranges.pa_dst-length, inv.0)) known.element-pa_dst.is known.element-pa_dst-2.is grow0 grow1 in
-  let n_is : 2 * ((i + 1) % address_space known.target) ≡ 2 * i + 2 =
-    rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
-  (grind (inv.0, lengths), rw n_is step)
 
 pub ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove {𝓁} :
   ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove-goal {𝓁}

@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
 from Rattle.fips203.specs.Fips203 use
-    ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, bitRev, poly_Compress, poly_Decompress, ζ_pow
+    ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, add_q, bitRev, poly_Compress, poly_Decompress, ζ_pow
 from native.List use get_or
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
@@ -134,3 +134,16 @@ iblock_rest n zeta len j f = NTTInv_j n zeta len j f
 -- The elements from n on of xs are those of ys (a loop that rewrites a list in place).
 abbrev pub same_from : List ℕ → List ℕ → ℕ → Type 0
 same_from xs ys n = (j v : ℕ) → n ≤ j → get_elem? xs j ≡ Some v → get_elem? ys j ≡ Some v
+
+-- An accumulator that gained h: each entry, read in ℤ_q, is the old entry plus h's (the entries
+-- themselves are not reduced).
+abbrev pub acc_adds : List ℕ → List ℕ → List ℕ → Type 0
+acc_adds old new h = (k : ℕ) → k < 256 → get_or new k 0 % 3329 ≡ add_q (get_or old k 0) (get_or h k 0)
+
+-- The same for the entries before n, in poly_element_mul_and_accumulate's loop.
+abbrev pub acc_adds_below : List ℕ → List ℕ → List ℕ → ℕ → Type 0
+acc_adds_below old new h n = (k : ℕ) → k < n → get_or new k 0 % 3329 ≡ add_q (get_or old k 0) (get_or h k 0)
+
+-- γ_i = ζ^(2·BitRev₇(i) + 1), the twin's factor in BaseCaseMultiply (Algorithm 11), shut.
+unfoldable pub gamma_at : ℕ → ℕ
+gamma_at i = ζ_pow (2 * bitRev 7 i + 1)
