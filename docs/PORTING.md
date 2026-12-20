@@ -80,6 +80,18 @@ Each is what every caller passes, and each is proved at every call.
 - `MlKemHashState`'s methods state which algorithm the state has, so that SymCrypt's asserts on
   `get_alg()` are the `requires` of `extract` and of SampleNTT.
 
+### Functional contracts
+
+The arithmetic, compression and encoding, CBD sampling and NTT kernels of `ntt.rt` also have
+functional contracts that cite the FIPS 203 twin (`fips203/specs/Fips203.antt`, as `fips`):
+`mod_reduce`, `mod_add`, `mod_sub` and `mont_mul` (`ensures residue`),
+`poly_element_compress_and_encode`, `poly_element_decode_and_decompress`,
+`poly_element_sample_cbd_from_bytes`, the NTT and INTT layers, `poly_element_ntt` and
+`poly_element_intt_and_mul_r`. `docs/PROOFS.md` lists them, what each means in FIPS 203's terms, how
+each is proved, and what is not yet proved. For these, `mlkem` depends on `//fips203` and on
+rattle-sha3's `//fips202` (specifications only, no code), and `load_u32_le` ensures that it reads the
+four bytes at its offset, little-endian. No code changed.
+
 ### How some asserts are proved
 
 - `MAX_FIRST_STEP_REDUCTION = 3494`: SymCrypt found it by trying all Q² pairs. Here a product
