@@ -36,7 +36,9 @@ once a proved program uses them (the threat model's
 ["Unlinked libraries"](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#known-holes)).
 The test driver, `cli/mlkemcli`, is such a program: it calls every public function, and has a
 verdict. Its MIR is proved with the libraries' contracts holding at every call it makes, and
-its executable refines its MIR: Rattle's
+its executable refines its MIR (Rattle's
+[backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md): every fair run of the
+executable corresponds to a fair run of its MIR, unless the process is killed). Rattle's
 [guarantee](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#what-a-verified-build-guarantees)
 is that every run of the executable has no undefined behavior, for any input (it may still
 abort if it runs out of a resource such as stack). That executable is the one that the tests
