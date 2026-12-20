@@ -31,6 +31,7 @@ use key::*;
 use ntt::*;
 
 const fn sizeof_encoded_uncompressed_vector(_n_rows: usize) -> usize
+    requires { _n_rows ≤ 4 }
     ensures { result ≡ 384 * _n_rows }
 {
     384 * _n_rows
@@ -41,6 +42,7 @@ const SIZEOF_FORMAT_PRIVATE_SEED: usize = 2 * 32;
 // s and t are encoded uncompressed vectors
 // public seed, H(encapsulation key) and z are each 32 bytes
 pub(crate) const fn sizeof_format_decapsulation_key(_n_rows: usize) -> usize
+    requires { _n_rows ≤ 4 }
     ensures { result ≡ 2 * (384 * _n_rows) + 3 * 32 }
 {
     2 * sizeof_encoded_uncompressed_vector(_n_rows) + 3 * 32
@@ -48,6 +50,7 @@ pub(crate) const fn sizeof_format_decapsulation_key(_n_rows: usize) -> usize
 // t is encoded uncompressed vector
 // public seed is 32 bytes
 pub(crate) const fn sizeof_format_encapsulation_key(_n_rows: usize) -> usize
+    requires { _n_rows ≤ 4 }
     ensures { result ≡ 384 * _n_rows + 32 }
 {
     sizeof_encoded_uncompressed_vector(_n_rows) + 32
@@ -62,42 +65,14 @@ pub const CIPHERTEXT_SIZE_MLKEM1024: usize = 1568;
 //      importing a key (from test vectors, for example) or exporting a key.
 //      The internal format of the keys is not visible to the caller.
 
-pub(crate) fn sizeof_key_format_from_params(params: Params, format: Format) -> usize {
-    let internal_params = get_internal_params_from_params(params);
-
-    match format {
-        Format::PrivateSeed => SIZEOF_FORMAT_PRIVATE_SEED,
-        Format::DecapsulationKey => {
-            sizeof_format_decapsulation_key(internal_params.n_rows as usize)
-        }
-        Format::EncapsulationKey => {
-            sizeof_format_encapsulation_key(internal_params.n_rows as usize)
-        }
-    }
-}
-
-pub(crate) fn sizeof_ciphertext_from_params(params: Params) -> usize {
-    let internal_params = get_internal_params_from_params(params);
-
-    // u vector encoded with n_bits_of_u * MLWE_POLYNOMIAL_COEFFICIENTS bits per polynomial
-    let cb_u = (internal_params.n_rows as usize)
-        * (internal_params.n_bits_of_u as usize)
-        * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
-    // v polynomial encoded with n_bits_of_v * MLWE_POLYNOMIAL_COEFFICIENTS bits
-    let cb_v = (internal_params.n_bits_of_v as usize) * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
-
-    prove! { (params ≡ types.key-Params.MlKem768) → cb_u + cb_v ≡ 1088 };
-    prove! { (params ≡ types.key-Params.MlKem1024) → cb_u + cb_v ≡ 1568 };
-
-    cb_u + cb_v
-}
-
 #[partial]
 #[never_panics]
 fn key_expand_public_matrix_from_public_seed(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
-) {
+)
+    ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
+{
     let mut coordinates = [0u8; 2];
 
     // SymCrypt absorbs the public seed into hash_state0 once, and clones it into hash_state1
@@ -126,7 +101,9 @@ fn key_expand_public_matrix_from_public_seed(
 fn key_compute_encapsulation_key_hash(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
-) {
+)
+    ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
+{
     let p_state = &mut p_comp_temps.hash_state0;
     let cb_encoded_vector = sizeof_encoded_uncompressed_vector(pk_mlkem_key.params.n_rows as usize);
 
@@ -142,7 +119,9 @@ fn key_compute_encapsulation_key_hash(
 fn key_expand_from_private_seed(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
-) {
+)
+    ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
+{
     let mut private_seed_hash = [0u8; 64]; // Sha3_512::RESULT_SIZE
     let mut cbd_sample_buffer = [0u8; 3 * 64 + 1];
     let n_rows = pk_mlkem_key.params.n_rows;
@@ -240,7 +219,13 @@ pub(crate) fn key_set_value(
     pb_src: &[u8],
     format: Format,
     pk_mlkem_key: &mut Key,
-) -> Error {
+) -> Error
+    ensures frame { pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params }
+    ensures seed {
+        (format ≡ types.key-Format.PrivateSeed) → (length pb_src.now ≡ 64)
+        → (result ≡ types.common-Error.NoError) × (pk_mlkem_key.new.has_private_key ≡ true)
+    }
+{
     let mut pb_curr: usize = 0;
     let n_rows = pk_mlkem_key.params.n_rows;
     let cb_encoded_vector = sizeof_encoded_uncompressed_vector(n_rows as usize);
@@ -379,7 +364,17 @@ pub(crate) fn key_get_value(
     pk_mlkem_key: &Key,
     pb_dst: &mut [u8],
     format: Format,
-) -> Error {
+) -> Error
+    ensures encapsulation_key {
+        (format ≡ types.key-Format.EncapsulationKey)
+        → (length pb_dst.old ≡ 384 * pk_mlkem_key.now.params.n_rows + 32) → result ≡ types.common-Error.NoError
+    }
+    ensures decapsulation_key {
+        (format ≡ types.key-Format.DecapsulationKey)
+        → (length pb_dst.old ≡ 2 * (384 * pk_mlkem_key.now.params.n_rows) + 3 * 32)
+        → (pk_mlkem_key.now.has_private_key ≡ true) → result ≡ types.common-Error.NoError
+    }
+{
     let mut pb_curr: usize = 0;
     let n_rows = pk_mlkem_key.params.n_rows;
     let cb_encoded_vector = sizeof_encoded_uncompressed_vector(n_rows as usize);
@@ -464,7 +459,13 @@ fn encapsulate_internal(
     pb_ciphertext: &mut [u8],
     pb_random: &[u8; SIZEOF_ENCAPS_RANDOM],
     p_comp_temps: &mut InternalComputationTemporaries,
-) -> Error {
+) -> Error
+    ensures {
+        (length pb_agreed_secret.old ≡ 32)
+        → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → result ≡ types.common-Error.NoError
+    }
+{
     let cb_agreed_secret = pb_agreed_secret.len();
     let cb_ciphertext = pb_ciphertext.len();
     let mut cbd_sample_buffer = [0u8; 3 * 64 + 1];

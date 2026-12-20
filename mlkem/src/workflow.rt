@@ -24,7 +24,12 @@ use crate::key::{Format, Params};
 /// **Alice.** Full key from `seed`, exported as (public, private) blobs.
 #[partial]
 #[never_panics]
-fn alice_setup(params: Params, seed: &[u8; 64], enc: &mut [u8], dec: &mut [u8]) -> bool {
+fn alice_setup(params: Params, seed: &[u8; 64], enc: &mut [u8], dec: &mut [u8]) -> bool
+    ensures {
+        (length enc.old ≡ 384 * specs.rows_of params + 32)
+        → (length dec.old ≡ 2 * (384 * specs.rows_of params) + 3 * 32) → result ≡ true
+    }
+{
     let mut key = key::key_allocate(params);
     if crate::key_set_value(seed, Format::PrivateSeed, &mut key) != Error::NoError {
         return false;

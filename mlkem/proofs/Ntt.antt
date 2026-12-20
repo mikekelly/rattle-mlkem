@@ -16,7 +16,7 @@ from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.mlkem.crate.proofs.Lemmas use
-    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, reduced-of-reduced_below, cbd_digits, digits_le2-shift, reduced-set, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
+    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, mul_next_le, reduced-of-reduced_below, cbd_digits, digits_le2-shift, reduced-set, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
     coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
 from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
 from native.Bits use bit_and-two-pow-sub-one, bit_laws, two-pow-le-two-pow
@@ -56,7 +56,8 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal,
     ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal,
     ntt-poly_element_sample_cbd_from_bytes-prove-goal,
-    ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal
+    ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal,
+    ntt-poly_element_compress_and_encode-copy_from_slice-allowed-goal
 
 pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
 ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c known =
@@ -377,3 +378,20 @@ ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved known =
   , reduced-set known.loop-j.pe_dst-c (known.loop-i.i + known.loop-j.j) known.wrapping_add-coefficient.result inv.1 known.prove-3
   , grind (inv.2, lengths)
   )
+
+pub ntt-poly_element_compress_and_encode-copy_from_slice-allowed {𝓁} :
+  ntt-poly_element_compress_and_encode-copy_from_slice-allowed-goal {𝓁}
+ntt-poly_element_compress_and_encode-copy_from_slice-allowed known different =
+  let inv = known.loop-i.invariant in
+  let n = known.args.n_bits_per_coefficient in
+  let i = known.loop-i.i in
+  let cb = known.loop-i.cb_dst_written in
+  let nbe_le : known.min-n_bits_to_encode.result ≤ n = grind (known.min-n_bits_to_encode.ensures.value) in
+  let rows : i * n + n ≤ 256 * n = mul_next_le i n 256 known.loop-i-test.is in
+  let fits : cb + 4 ≤ length known.loop-i.pb_dst =
+    omega (inv.1, known.n_bits_in_accumulator.is, known.if-n_bits_in_accumulator-eq32.is, nbe_le, rows,
+      known.requires.room, known.loop-i.pb_dst-keeps_length) in
+  let part : known.index.result.old ≡ drop cb (take (cb + 4) known.loop-i.pb_dst) = known.index.ensures.value.0 in
+  let four : length known.index.result.old ≡ 4 = rw part (grind (fits, lengths)) in
+  let bytes : length known.to_le_bytes.result ≡ 4 = rw known.to_le_bytes.ensures.value refl in
+  absurd (different (four ∙ sym bytes))

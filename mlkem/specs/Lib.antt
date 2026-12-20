@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
-from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg
+from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
 -- The constants of SymCrypt's ntt.rs, as numbers.
 abbrev pub Q : ℕ
@@ -77,3 +77,11 @@ reduced_below xs n = (j v : ℕ) → j < n → get_elem? xs j ≡ Some v → v <
 -- Every base-4 digit is at most 2: each 2-bit field of CBD's summed bits holds a sum of two bits.
 abbrev pub digits_le2 : ℕ → Type 0
 digits_le2 x = (j : ℕ) → x / 2 ^ (2 * j) % 4 ≤ 2
+
+-- k of each parameter set.
+abbrev pub rows_of : Params → ℕ
+rows_of p = elim p [ Params.MlKem768 ↦ 3 | Params.MlKem1024 ↦ 4 ]
+
+-- The size of a ciphertext: u's n_rows polynomials with d_u bits a coefficient, and v's with d_v.
+abbrev pub ciphertext_size : InternalParams → ℕ
+ciphertext_size p = p.n_rows * p.n_bits_of_u * 32 + p.n_bits_of_v * 32

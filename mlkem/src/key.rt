@@ -82,6 +82,7 @@ pub(crate) const INTERNAL_PARAMS_MLKEM1024: InternalParams = InternalParams {
 
 pub(crate) fn get_internal_params_from_params(params: Params) -> InternalParams
     ensures { specs.valid_params result }
+    ensures rows { result.n_rows ≡ specs.rows_of params }
 {
     match params {
         Params::MlKem768 => INTERNAL_PARAMS_MLKEM768,
@@ -150,7 +151,7 @@ pub(crate) struct Key {
 }
 
 pub(crate) fn key_allocate(params: Params) -> Key
-    ensures { result.params.params ≡ params }
+    ensures { result.params.n_rows ≡ specs.rows_of params }
 {
     Key {
         has_private_seed: false,
