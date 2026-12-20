@@ -32,7 +32,6 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal,
     ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-2-goal,
     ntt-poly_element_ntt_layer_generic-mont_mul-c1_times_twiddle-requires-clause-unnamed-1-goal,
-    ntt-poly_element_ntt_layer_generic-loop-start-preserved-goal,
     ntt-mont_mul-prove-goal,
     ntt-poly_element_intt_layer_generic-overflow_sub-k-goal,
     ntt-poly_element_intt_layer_generic-in_bounds-pe_src-c-goal,
@@ -83,20 +82,6 @@ ntt-poly_element_ntt_layer_generic-mont_mul-c1_times_twiddle-requires-clause-unn
     known.loop-j.invariant.0 (known.loop-start.start + known.loop-j.j + known.args.len) known.c1.result
       (rw known.c1.is known.element-pe_src-c-2.is) in
   (a_ok, zeta_lt_q {𝓁} known.loop-start.k known.twiddle_factor.result (rw known.twiddle_factor.is known.element-value.is))
-
-pub ntt-poly_element_ntt_layer_generic-loop-start-preserved {𝓁} : ntt-poly_element_ntt_layer_generic-loop-start-preserved-goal {𝓁}
-ntt-poly_element_ntt_layer_generic-loop-start-preserved known =
-  let inv = known.loop-start.invariant in
-  let L = 2 * known.args.len in
-  let ends = block_step (known.loop-start.k - known.args.k) known.args.k L
-    (omega (inv.1, known.requires.1, known.loop-start-test.is)) in
-  let next = block_next known.loop-start.k known.args.k L inv.0 in
-  ( omega (known.k.is, inv.0)
-  , grind only (known.start.is, known.k.is, inv.1, next)
-  , omega (known.start.is, inv.1, ends, known.requires.1)
-  , known.loop-j.invariant.0
-  , known.loop-j.invariant.1
-  )
 
 pub ntt-mont_mul-prove {𝓁} : ntt-mont_mul-prove-goal {𝓁}
 ntt-mont_mul-prove known =

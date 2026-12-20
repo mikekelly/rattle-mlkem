@@ -1,0 +1,199 @@
+from RattleGenerated.Prelude use ThisTarget
+mod NttSpec ⦃this_target : ThisTarget⦄ where
+
+-- The NTT (src/ntt.rt) against the twin's Algorithm 9. A layer of poly_element_ntt_layer_generic
+-- is the twin's NTT_start over all blocks of that layer, one block is its NTT_j, and one
+-- butterfly is one step of NTT_j: the code writes the same two values, in the other order, and
+-- its Montgomery product by the table's (ζ^BitRev₇(k) · R) mod q is the twin's product by
+-- ζ^BitRev₇(k) (`zeta_twiddle`, `twiddle-eq`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, get_or-set-ne, lengths, set, set_comm
+from std.Path use ap, subst, sym, ◌∙◌
+from native.Nat use eq_of_mul-eq-mul_right, lt_of_mul-lt-mul_right, mod-mul-mod, mul-le-mul_left
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use NTT, NTT_j, NTT_len, NTT_start, add_q, mul_q, sub_q
+from Rattle.mlkem.specs use block_rest, layer_rest, zeta_at
+from Rattle.mlkem.crate.proofs.Lemmas use block_next, block_step, reduced-set
+from Rattle.mlkem.crate.proofs.Tables use zeta_twiddle
+from Rattle.mlkem.crate.proofs.Encoding use get_or-of-at
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_ntt_layer_generic-loop-start-preserved-goal,
+    ntt-poly_element_ntt_layer_generic-loop-j-preserved-goal,
+    ntt-poly_element_ntt_layer_generic-returns-clause-layer-goal,
+    ntt-poly_element_ntt-returns-goal
+
+pub layer-step : (n len start i : ℕ) (f : List ℕ) → start < 256
+  → layer_rest (suc n) len start i f ≡ layer_rest n len (start + 2 * len) (suc i) (block_rest len (zeta_at i) len start f)
+unfolding layer_rest block_rest zeta_at
+layer-step n len start i f lt =
+  let t : ltb start 256 ≡ true = grind lt in
+  rw t refl
+
+pub layer-done : (n len start i : ℕ) (f : List ℕ) → 256 ≤ start → layer_rest (suc n) len start i f ≡ (i, f)
+unfolding layer_rest
+layer-done n len start i f ge =
+  let t : ltb start 256 ≡ false = grind ge in
+  rw t refl
+
+-- One butterfly: NTT_j's step at p, with its two writes in the code's order.
+pub block-step : (n z len p : ℕ) (f : List ℕ) → 1 ≤ len
+  → block_rest (suc n) z len p f
+    ≡ block_rest n z len (suc p)
+        (set (set f p (add_q (get_or f p 0) (mul_q z (get_or f (p + len) 0)))) (p + len)
+          (sub_q (get_or f p 0) (mul_q z (get_or f (p + len) 0))))
+unfolding block_rest
+block-step n z len p f one =
+  let t = mul_q z (get_or f (p + len) 0) in
+  let S = sub_q (get_or f p 0) t in
+  let A = add_q (get_or f p 0) t in
+  let ne : p + len ≢ p = λ e. absurd (omega (e, one)) in
+  let same : get_or (set f (p + len) S) p 0 ≡ get_or f p 0 = get_or-set-ne f (p + len) p S 0 ne in
+  ap (NTT_j n z len (suc p))
+    (ap (λ v. set (set f (p + len) S) p (add_q v t)) same ∙ set_comm f (p + len) p S A ne)
+
+pub block-done : (z len p : ℕ) (f : List ℕ) → block_rest 0 z len p f ≡ f
+unfolding block_rest
+block-done z len p f = refl
+
+-- The code's twiddle product: Montgomery multiplication by (ζ^BitRev₇(k) · R) mod q.
+pub twiddle-eq : (c1 tw z : ℕ) → (tw * 169) % 3329 ≡ z → mul_q (mul_q c1 tw) 169 ≡ mul_q z c1
+twiddle-eq c1 tw z table =
+  let left : (c1 * tw) % 3329 * 169 % 3329 ≡ c1 * tw * 169 % 3329 = mod-mul-mod (c1 * tw) 169 3329 in
+  let right : (tw * 169) % 3329 * c1 % 3329 ≡ tw * 169 * c1 % 3329 = mod-mul-mod (tw * 169) c1 3329 in
+  let swap : c1 * tw * 169 ≡ tw * 169 * c1 = grind in
+  left ∙ ap (λ v. v % 3329) swap ∙ sym right ∙ ap (λ v. v * c1 % 3329) table
+
+pub ntt-poly_element_ntt_layer_generic-loop-j-preserved {𝓁} : ntt-poly_element_ntt_layer_generic-loop-j-preserved-goal {𝓁}
+ntt-poly_element_ntt_layer_generic-loop-j-preserved known =
+  let inv = known.loop-j.invariant in
+  let c = known.loop-j.pe_src-c in
+  let len = known.args.len in
+  let start = known.loop-start.start in
+  let j = known.loop-j.j in
+  let p = start + j in
+  let Z = zeta_at (known.k.result - 1) in
+  let c0 = known.c0.result in
+  let c1 = known.c1.result in
+  let t = known.mont_mul-c1_times_twiddle.result in
+  let A = known.mod_add-c0.result in
+  let S = known.mod_sub-c1.result in
+  let g0 : get_or c p 0 ≡ c0 = get_or-of-at c p known.element-pe_src-c.value known.element-pe_src-c.is ∙ sym known.c0.is in
+  let g1 : get_or c (p + len) 0 ≡ c1 = get_or-of-at c (p + len) known.element-pe_src-c-2.value known.element-pe_src-c-2.is ∙ sym known.c1.is in
+  let kk : known.k.result - 1 ≡ known.loop-start.k = omega known.k.is in
+  let table : (known.twiddle_factor.result * 169) % 3329 ≡ Z =
+    zeta_twiddle {𝓁} known.loop-start.k known.twiddle_factor.result (rw known.twiddle_factor.is known.element-value.is) ∙ ap zeta_at (sym kk) in
+  let t_is : mul_q Z (get_or c (p + len) 0) ≡ t =
+    ap (mul_q Z) g1 ∙ sym (twiddle-eq c1 known.twiddle_factor.result Z table) ∙ sym known.mont_mul-c1_times_twiddle.ensures.residue in
+  let a_is : add_q (get_or c p 0) (mul_q Z (get_or c (p + len) 0)) ≡ A =
+    ap (λ v. add_q v (mul_q Z (get_or c (p + len) 0))) g0 ∙ ap (add_q c0) t_is ∙ sym known.mod_add-c0.ensures.residue in
+  let s_is : sub_q (get_or c p 0) (mul_q Z (get_or c (p + len) 0)) ≡ S =
+    ap (λ v. sub_q v (mul_q Z (get_or c (p + len) 0))) g0 ∙ ap (sub_q c0) t_is ∙ sym known.mod_sub-c1.ensures.residue in
+  let m = len - (j + 1) in
+  let fuel : len - j ≡ suc m = omega known.loop-j-test.is in
+  let next : suc p ≡ start + (j + 1) = omega in
+  let step : block_rest (len - j) Z len p c ≡ block_rest m Z len (start + (j + 1)) (set (set c p A) (p + len) S) =
+    ap (λ n. block_rest n Z len p c) fuel ∙ block-step m Z len p c (omega known.requires.0)
+      ∙ ap (λ q. block_rest m Z len q (set (set c p (add_q (get_or c p 0) (mul_q Z (get_or c (p + len) 0)))) (p + len)
+          (sub_q (get_or c p 0) (mul_q Z (get_or c (p + len) 0))))) next
+      ∙ ap (λ v. block_rest m Z len (start + (j + 1)) (set (set c p v) (p + len) (sub_q (get_or c p 0) (mul_q Z (get_or c (p + len) 0))))) a_is
+      ∙ ap (λ v. block_rest m Z len (start + (j + 1)) (set (set c p A) (p + len) v)) s_is in
+  let n_is : (j + 1) % address_space known.target ≡ j + 1 =
+    rw known.wide_words.address_space (omega (known.loop-j-test.is, known.ranges.len, known.wide_words.address_space)) in
+  rw n_is
+    ( reduced-set (set c p A) (p + len) S (reduced-set c p A inv.0 known.mod_add-c0.ensures.value) known.mod_sub-c1.ensures.value
+    , grind (inv.1, lengths)
+    , sym step ∙ inv.2
+    )
+
+pub ntt-poly_element_ntt_layer_generic-loop-start-preserved {𝓁} : ntt-poly_element_ntt_layer_generic-loop-start-preserved-goal {𝓁}
+ntt-poly_element_ntt_layer_generic-loop-start-preserved known =
+  let inv = known.loop-start.invariant in
+  let len = known.args.len in
+  let k0 = known.args.k in
+  let K = known.loop-start.k in
+  let start = known.loop-start.start in
+  let L = 2 * len in
+  let ends = block_step (K - k0) k0 L (omega (inv.1, known.requires.1, known.loop-start-test.is)) in
+  let next = block_next K k0 L inv.0 in
+  let fewer : K - k0 < k0 = lt_of_mul-lt-mul_right L (omega (ends, known.requires.1, len)) in
+  let few_k0 : k0 * 4 ≤ k0 * L = mul-le-mul_left k0 (omega known.requires.0) in
+  let fuel : 256 - (K - k0) ≡ suc (256 - (suc K - k0)) = omega (fewer, few_k0, known.requires.1, inv.0) in
+  -- The inner loop has done the whole block.
+  let jinv = known.loop-j.invariant in
+  let jj : len - known.loop-j.j ≡ 0 = omega (known.loop-j-test.is, known.loop-j.is-between) in
+  let kk : known.k.result - 1 ≡ K = omega known.k.is in
+  let blk : known.loop-j.pe_src-c ≡ block_rest len (zeta_at K) len start known.loop-start.pe_src-c =
+    sym (block-done (zeta_at (known.k.result - 1)) len (start + known.loop-j.j) known.loop-j.pe_src-c)
+      ∙ ap (λ n. block_rest n (zeta_at (known.k.result - 1)) len (start + known.loop-j.j) known.loop-j.pe_src-c) (sym jj)
+      ∙ jinv.2 ∙ ap (λ z. block_rest len (zeta_at z) len start known.loop-start.pe_src-c) kk in
+  let k_suc : known.k.result ≡ suc K = omega known.k.is in
+  let rest : layer_rest (256 - (suc K - k0)) len (start + 2 * len) (suc K) (block_rest len (zeta_at K) len start known.loop-start.pe_src-c)
+      ≡ layer_rest 256 len 0 k0 known.args.pe_src.old.c =
+    sym (layer-step (256 - (suc K - k0)) len start K known.loop-start.pe_src-c known.loop-start-test.is)
+      ∙ ap (λ n. layer_rest n len start K known.loop-start.pe_src-c) (sym fuel) ∙ inv.5 in
+  ( omega (known.k.is, inv.0)
+  , grind only (known.start.is, known.k.is, inv.1, next)
+  , omega (known.start.is, inv.1, ends, known.requires.1)
+  , jinv.0
+  , jinv.1
+  , rw (known.start.is, blk, k_suc) rest
+  )
+
+pub ntt-poly_element_ntt_layer_generic-returns-clause-layer {𝓁} : ntt-poly_element_ntt_layer_generic-returns-clause-layer-goal {𝓁}
+unfolding layer_rest
+ntt-poly_element_ntt_layer_generic-returns-clause-layer known =
+  let inv = known.loop-start.invariant in
+  let len = known.args.len in
+  let k0 = known.args.k in
+  let K = known.loop-start.k in
+  let L = 2 * len in
+  let at_end : known.loop-start.start ≡ 256 = omega (inv.2, known.loop-start-test.is) in
+  let blocks : (K - k0) * L ≡ k0 * L = sym inv.1 ∙ at_end ∙ sym known.requires.1 in
+  let all : K - k0 ≡ k0 = eq_of_mul-eq-mul_right L (omega known.requires.0) (K - k0) k0 blocks in
+  let few_k0 : k0 * 4 ≤ k0 * L = mul-le-mul_left k0 (omega known.requires.0) in
+  let fuel : 256 - (K - k0) ≡ suc (255 - (K - k0)) = omega (all, few_k0, known.requires.1) in
+  let done : layer_rest (256 - (K - k0)) len known.loop-start.start K known.loop-start.pe_src-c ≡ (K, known.loop-start.pe_src-c) =
+    ap (λ n. layer_rest n len known.loop-start.start K known.loop-start.pe_src-c) fuel
+      ∙ layer-done (255 - (K - k0)) len known.loop-start.start K known.loop-start.pe_src-c known.loop-start-test.is in
+  let K_is : K ≡ 2 * k0 = omega (all, inv.0) in
+  let c_is : known.loop-start.pe_src-c ≡ known.args.pe_src.new.c = sym (ap (λ q. q.c) known.end-pe_src) in
+  sym inv.5 ∙ done ∙ (λ t. (K_is t, c_is t))
+
+-- One layer of the twin's NTT_len, given what NTT_start returns for it.
+pub NTT_len-layer : (m n len half i i2 : ℕ) (f f2 : List ℕ) → m ≡ suc n → 1 < len → len / 2 ≡ half
+  → NTT_start 256 len 0 i f ≡ (i2, f2) → NTT_len m len i f ≡ NTT_len n half i2 f2
+NTT_len-layer m n len half i i2 f f2 em big eh layer =
+  let t : ltb 1 len ≡ true = grind big in
+  let unfold1 : NTT_len (suc n) len i f ≡ NTT_len n (len / 2) (NTT_start 256 len 0 i f).0 (NTT_start 256 len 0 i f).1 =
+    rw t refl in
+  ap (λ k. NTT_len k len i f) em ∙ unfold1 ∙ ap (λ p. NTT_len n (len / 2) p.0 p.1) layer ∙ ap (λ h. NTT_len n h i2 f2) eh
+
+pub NTT_len-end : (m n i : ℕ) (f : List ℕ) → m ≡ suc n → NTT_len m 1 i f ≡ f
+NTT_len-end m n i f em = ap (λ k. NTT_len k 1 i f) em
+
+pub ntt-poly_element_ntt-returns {𝓁} : ntt-poly_element_ntt-returns-goal {𝓁}
+unfolding NTT
+ntt-poly_element_ntt-returns known =
+  let c0 = known.args.pe_src.old.c in
+  let c1 = known.borrow-poly_element_ntt_layer.new.c in
+  let c2 = known.borrow-poly_element_ntt_layer-2.new.c in
+  let c3 = known.borrow-poly_element_ntt_layer-3.new.c in
+  let c4 = known.borrow-poly_element_ntt_layer-4.new.c in
+  let c5 = known.borrow-poly_element_ntt_layer-5.new.c in
+  let c6 = known.borrow-poly_element_ntt_layer-6.new.c in
+  let c7 = known.args.pe_src.new.c in
+  let chain : NTT_len 128 128 1 c0 ≡ c7 =
+    NTT_len-layer 128 127 128 64 1 2 c0 c1 (omega) (omega) (omega) known.poly_element_ntt_layer.ensures.layer
+      ∙ NTT_len-layer 127 126 64 32 2 4 c1 c2 (omega) (omega) (omega) known.poly_element_ntt_layer-2.ensures.layer
+      ∙ NTT_len-layer 126 125 32 16 4 8 c2 c3 (omega) (omega) (omega) known.poly_element_ntt_layer-3.ensures.layer
+      ∙ NTT_len-layer 125 124 16 8 8 16 c3 c4 (omega) (omega) (omega) known.poly_element_ntt_layer-4.ensures.layer
+      ∙ NTT_len-layer 124 123 8 4 16 32 c4 c5 (omega) (omega) (omega) known.poly_element_ntt_layer-5.ensures.layer
+      ∙ NTT_len-layer 123 122 4 2 32 64 c5 c6 (omega) (omega) (omega) known.poly_element_ntt_layer-6.ensures.layer
+      ∙ NTT_len-layer 122 121 2 1 64 128 c6 c7 (omega) (omega) (omega) known.poly_element_ntt_layer-7.ensures.layer
+      ∙ NTT_len-end 121 120 128 c7 (omega) in
+  sym chain

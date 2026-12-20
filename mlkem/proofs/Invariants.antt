@@ -11,7 +11,9 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_compress_and_encode-given, ntt-poly_element_decode_and_decompress-given,
     ntt-matrix_vector_mont_mul_and_add-given, ntt-vector_mont_dot_product-given,
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
-from Rattle.mlkem.specs use acc_le, acc_partial, agrees_below, compressed, decoded, digits_le2, reduced, reduced_below, zero_below
+from Rattle.mlkem.specs use
+    acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, layer_rest, reduced, reduced_below,
+    zero_below, zeta_at
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count
 from RattleGenerated.Prelude use ℕ, ◌/◌
 from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
@@ -34,14 +36,20 @@ common-wipe_slice_u32 = record {
   loop-i-measure = λ now. length now.pb_dst - now.i;
 }
 
--- Block b of the layer starts at b * 2 * len and uses twiddle factor k + b.
+-- Block b of the layer starts at b * 2 * len and uses twiddle factor k + b. What the twin's
+-- NTT_start still has to do from here (with one step of fuel for each block done) gives the
+-- layer's result, and within a block, what its NTT_j still has to do gives the block's.
 abbrev pub ntt-poly_element_ntt_layer_generic {𝓁} : ntt-poly_element_ntt_layer_generic-given {𝓁, _}
 ntt-poly_element_ntt_layer_generic = record {
   loop-start = λ now.
       (now.args.k ≤ now.k) × (now.start ≡ (now.k - now.args.k) * (2 * now.args.len))
-    × (now.start ≤ 256) × reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+    × (now.start ≤ 256) × reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256)
+    × (layer_rest (256 - (now.k - now.args.k)) now.args.len now.start now.k now.pe_src.old.c
+        ≡ layer_rest 256 now.args.len 0 now.args.k now.args.pe_src.old.c);
   loop-start-measure = λ now. 256 - now.start;
-  loop-j = λ now. reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256);
+  loop-j = λ now. reduced now.pe_src.old.c × (length now.pe_src.old.c ≡ 256)
+    × (block_rest (now.args.len - now.j) (zeta_at (now.k - 1)) now.args.len (now.start + now.j) now.pe_src.old.c
+        ≡ block_rest now.args.len (zeta_at (now.k - 1)) now.args.len now.start now.pe_src-initial.old.c);
 }
 
 -- Block b of the layer starts at b * 2 * len and uses twiddle factor k - b.

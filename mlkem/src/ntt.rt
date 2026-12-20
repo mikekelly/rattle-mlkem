@@ -266,6 +266,7 @@ fn mont_mul(a: u32, b: u32, b_mont: u32) -> u32
 
 fn poly_element_ntt_layer_generic(pe_src: &mut PolyElement, mut k: usize, len: usize)
     requires { (2 ≤ len) × (k * (2 * len) ≡ 256) }
+    ensures layer { fips.NTT_start 256 len 0 k pe_src.old.c ≡ (2 * k, pe_src.new.c) }
 {
     // for start in (0usize..256).step_by(2*len)
     let mut start: usize = 0;
@@ -317,6 +318,7 @@ fn poly_element_intt_layer_generic(pe_src: &mut PolyElement, mut k: usize, len: 
 #[inline(always)]
 fn poly_element_ntt_layer(pe_src: &mut PolyElement, k: usize, len: usize)
     requires { (2 ≤ len) × (k * (2 * len) ≡ 256) }
+    ensures layer { fips.NTT_start 256 len 0 k pe_src.old.c ≡ (2 * k, pe_src.new.c) }
 {
     poly_element_ntt_layer_generic(pe_src, k, len);
 }
@@ -453,7 +455,9 @@ pub(crate) fn poly_element_sub_from_in_place(
     }
 }
 
-pub(crate) fn poly_element_ntt(pe_src: &mut PolyElement) {
+pub(crate) fn poly_element_ntt(pe_src: &mut PolyElement)
+    ensures { pe_src.new.c ≡ fips.NTT pe_src.old.c }
+{
     poly_element_ntt_layer(pe_src, 1, 128);
     poly_element_ntt_layer(pe_src, 2, 64);
     poly_element_ntt_layer(pe_src, 4, 32);

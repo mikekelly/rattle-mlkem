@@ -17,7 +17,37 @@ from native.List use
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.mlkem.crate.proofs.Lemmas use all_lt, all_lt-at
 from Rattle.mlkem.crate.contracts use ntt-ZETA_BIT_REV_TIMES_R-value
+from native.Bits use test_bit
+from Rattle.mlkem.specs use zeta_at
 
 pub zeta_lt_q {𝓁} : (k v : ℕ) → get_elem? (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) k ≡ Some v → v < 3329
 unfolding all_lt
 zeta_lt_q k v at = all_lt-at (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) 3329 k v refl at
+
+-- Each entry of ZETA_BIT_REV_TIMES_R, times R⁻¹ = 169, is ζ^BitRev₇(k) mod q: the table holds
+-- (ζ^BitRev₇(k) · R) mod q, as its comment says. Checked by computation.
+unfoldable pub zetas_ok : List ℕ → ℕ → Bool
+zetas_ok [] k = true
+zetas_ok (x ∷ xs) k = eqb ((x * 169) % 3329) (zeta_at k) && zetas_ok xs (suc k)
+
+pub zetas_ok-at : (xs : List ℕ) (k0 k v : ℕ) → zetas_ok xs k0 ≡ true → get_elem? xs k ≡ Some v
+  → (v * 169) % 3329 ≡ zeta_at (k0 + k)
+unfolding zetas_ok
+zetas_ok-at [] k0 k v ok at = absurd (grind_qf only (at))
+zetas_ok-at (x ∷ xs) k0 zero v ok at =
+  let e : eqb ((x * 169) % 3329) (zeta_at k0) ≡ true = grind_qf only (ok) in
+  let xv : x ≡ v = grind_qf only (at) in
+  let e0 : k0 ≡ k0 + 0 = omega in
+  rw (← xv) (grind e) ∙ ap zeta_at e0
+zetas_ok-at (x ∷ xs) k0 (suc k) v ok at =
+  let e1 : suc k0 + k ≡ k0 + suc k = omega in
+  zetas_ok-at xs (suc k0) k v (grind_qf only (ok)) at ∙ ap zeta_at e1
+
+pub zetas-table {𝓁} : zetas_ok (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) 0 ≡ true
+unfolding zetas_ok zeta_at test_bit
+zetas-table = refl
+
+pub zeta_twiddle {𝓁} : (k v : ℕ) → get_elem? (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) k ≡ Some v → (v * 169) % 3329 ≡ zeta_at k
+zeta_twiddle k v at =
+  let e : 0 + k ≡ k = omega in
+  zetas_ok-at (ntt-ZETA_BIT_REV_TIMES_R-value {𝓁}) 0 k v (zetas-table {𝓁}) at ∙ ap zeta_at e
