@@ -88,11 +88,13 @@ also have functional contracts that cite the FIPS 203 twin (`fips203/specs/Fips2
 `poly_element_compress_and_encode`, `poly_element_decode_and_decompress`,
 `poly_element_sample_cbd_from_bytes`, the NTT and INTT layers, `poly_element_ntt`,
 `poly_element_intt_and_mul_r`, `poly_element_mul_and_accumulate`, the accumulator's reduction,
-`poly_element_add_in_place`, `poly_element_sub_from_in_place`, `poly_element_mul_r`, `vector_ntt`,
-`vector_intt_and_mul_r`, `vector_mul_r` and `vector_mont_dot_product`. `docs/PROOFS.md` lists them, what each means in FIPS 203's terms, how
-each is proved, and what is not yet proved. For these, `mlkem` depends on `//fips203` and on
-rattle-sha3's `//fips202` (specifications only, no code), and `load_u32_le` ensures that it reads the
-four bytes at its offset, little-endian. No code changed.
+`poly_element_add_in_place`, `poly_element_sub_from_in_place`, `poly_element_mul_r`, and the vector
+and matrix functions built on them (all of `ntt.rt` but `matrix_transpose` and SampleNTT).
+`docs/PROOFS.md` lists them, what each means in FIPS 203's terms, how each is proved, and what is
+not yet proved. For these, `mlkem` depends on `//fips203` and on
+rattle-sha3's `//fips202` (specifications only, no code); `load_u32_le` ensures that it reads the
+four bytes at its offset, little-endian, and `wipe_slice_u16` that it keeps the slice's length. No
+code changed.
 
 ### How some asserts are proved
 

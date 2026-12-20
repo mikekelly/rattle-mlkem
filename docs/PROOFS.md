@@ -193,9 +193,38 @@ fn vector_mont_dot_product(pv_src1, pv_src2, pe_dst, pa_tmp)
     }
 ```
 
-`specs.polys` lists the coefficients of each PolyElement of a slice: the twin's PolyVector. The dot
-product is v̂ᵀ ∘ ŵ times R⁻¹ (`proofs/Vectors.antt`): its accumulator holds the sum of the first i
-products in ℤ_q, the twin's innerProductNTT after i steps (`specs.inner_prefix`, `inner-snoc`).
+```
+fn vector_set_zero(pv_src)
+    ensures { specs.polys pv_src.new ≡ fips.vec_zero (length pv_src.old) }
+fn matrix_vector_mont_mul_and_add(pm_src1, pv_src2, pv_dst, pa_tmp, n_rows)
+    ensures {
+        specs.polys pv_dst.new ≡ fips.vec_add n_rows (specs.polys pv_dst.old)
+            (map (λ f. fips.poly_scalar_mul f specs.R_INV)
+                (fips.MulVectorNTT n_rows (specs.matrix n_rows pm_src1.now) (specs.polys pv_src2.now)))
+    }
+fn vector_compress_and_encode(pv_src, d, pb_dst)
+    ensures compressed { d < 12 → pb_dst.new ≡ fips.vec_ByteEncode d (fips.vec_Compress d (specs.polys pv_src.now)) }
+    ensures uncompressed { d ≡ 12 → pb_dst.new ≡ fips.vec_ByteEncode 12 (specs.polys pv_src.now) }
+fn vector_decode_and_decompress(pb_src, d, pv_dst) -> Error
+    ensures decompressed {
+        d < 12 → specs.polys pv_dst.new ≡ fips.vec_Decompress d (fips.vec_ByteDecode (length pv_dst.old) d pb_src.now)
+    }
+    ensures decoded {
+        d ≡ 12 → result ≡ types.common-Error.NoError
+            → specs.polys pv_dst.new ≡ fips.vec_ByteDecode (length pv_dst.old) 12 pb_src.now
+    }
+```
+
+`specs.polys` lists the coefficients of each PolyElement of a slice: the twin's PolyVector, and
+`specs.matrix n pm` reads a slice that holds an n × n matrix row by row (entry (i, j) is polynomial
+i·n + j) as the twin's PolyMatrix. The dot product is v̂ᵀ ∘ ŵ times R⁻¹, and the matrix-vector
+product adds (Â ∘ v̂) · R⁻¹ to the destination (`proofs/Vectors.antt`, `Matrix.antt`): an
+accumulator holds the sum of the first j products in ℤ_q, the twin's innerProductNTT after j steps
+(`specs.inner_prefix`, `inner-snoc`), and row i of the twin's MulVectorNTT is the inner product of
+Â's row i with v̂ (`MulVectorNTT-row`). The vector encoding and decoding loops apply the polynomial
+contracts above to each 32·d-byte block (`proofs/VectorCodec.antt`). For these,
+`poly_element_mul_and_accumulate_aux` states which matrix entry it multiplies, and
+`wipe_slice_u16` that it keeps the slice's length.
 
 ## Checks that the contracts can fail
 
@@ -230,13 +259,16 @@ reported in a proof file, that proof's step no longer fits the changed code. The
 | RSQR 1354 (with its Montgomery twin 48310) | `poly_element_mul_r` | `Pointwise.antt` |
 | `vector_ntt` starts at polynomial 1 | `vector_ntt` | the loop's initial invariant |
 | the dot product multiplies v1[i] by v1[i] | `vector_mont_dot_product` | `Vectors.antt` |
+| the matrix entry read as (j, i) for (i, j) | `product` of the aux, hence `matrix_vector_mont_mul_and_add` | `Matrix.antt` |
+| `vector_compress_and_encode` encodes the polynomials in reverse order | `compressed`, `uncompressed` | `VectorCodec.antt` |
+| `vector_decode_and_decompress` reads the blocks in reverse order | `decompressed`, `decoded` | `VectorCodec.antt` |
+| `vector_set_zero` skips the last polynomial | `vector_set_zero` | `VectorCodec.antt` |
 
 ## Not yet proved
 
-- `matrix_vector_mont_mul_and_add` against the twin's MulVectorNTT (Â ∘ v̂), with the code's flat
-  matrix read as the twin's rows, and `matrix_transpose`; `vector_compress_and_encode` and
-  `vector_decode_and_decompress` against vec_ByteEncode and vec_ByteDecode. The polynomial-level
-  contracts that these would compose are all proved.
+- `matrix_transpose` against the twin's transpose.
 - SampleNTT (`poly_element_sample_ntt_from_shake128`), which is `#[partial]`, and the hashing calls.
 - Everything above these kernels: key generation, encapsulation and decapsulation against the twin's
-  K-PKE and ML-KEM algorithms.
+  K-PKE and ML-KEM algorithms. The kernels' contracts are stated so that such a proof can compose
+  them: the NTT is exact, and the Montgomery factors are explicit (NTT⁻¹ and `mul_r` multiply by R,
+  the products and the accumulator's reduction by R⁻¹).
