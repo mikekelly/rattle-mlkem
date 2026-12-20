@@ -1,0 +1,154 @@
+# rattle-mlkem
+
+ML-KEM-768 and ML-KEM-1024 (FIPS 203) in [Rattle](https://github.com/anthropics/rattle),
+ported from Microsoft SymCrypt's Lean-verified Rust (the `feature/verifiedcrypto` branch), with
+a specification transliterated from SymCrypt's Lean spec and re-proved in AnTT, Rattle's proof
+assistant. SHA-3 and SHAKE come from [rattle-sha3](https://github.com/mikekelly/rattle-sha3).
+
+The API is deterministic: the caller supplies the randomness (FIPS 203's `_internal`
+functions, with the input checks of §7).
+
+```rust
+generate_768(seed: &[u8; 64], ek: &mut [u8; 1184], dk: &mut [u8; 2400])          // seed = d ‖ z
+encapsulate_768(ek: &[u8; 1184], m: &[u8; 32], ct: &mut [u8; 1088], secret: &mut [u8; 32]) -> bool
+decapsulate_768(dk: &[u8; 2400], ct: &[u8; 1088], secret: &mut [u8; 32]) -> bool
+// and generate_1024, encapsulate_1024, decapsulate_1024, with ek 1568, dk 3168 and ct 1568 bytes
+```
+
+`encapsulate_*` returns false if `ek` fails FIPS 203's modulus check (§7.2). `decapsulate_*`
+returns false if `dk` fails the hash check (§7.3), and also, like SymCrypt, if `s` or `t` in
+`dk` holds a coefficient that is not below q; otherwise it returns true, with implicit
+rejection on a bad ciphertext.
+
+## What is proved, and what is only tested
+
+Each library passes Rattle's proof check and declares no axioms. A library's contracts count
+once a proved program uses them (the threat model's
+["Unlinked libraries"](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#known-holes)).
+The test driver, `cli/mlkemcli`, is such a program: it calls every public function, and has a
+verdict, Rattle's
+[guarantee](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#what-a-verified-build-guarantees)
+that every run of its executable has no undefined behavior, for any input, with every call into
+`mlkem`, `sha3` and `keccak` meeting its contract. That executable is the one that the tests run.
+
+| Claim | Status | Where |
+|---|---|---|
+| All of `mlkem` is `#[total]` except `SampleNTT` and its callers: no panic, every index in bounds, no overflow, every loop terminates. `SampleNTT`'s loop has no bound that is proved here (SymCrypt proves it ends from properties of Keccak), so it and its callers, the public functions among them, are `#[partial]` and `#[never_panics]`: they never panic, but their termination is not proved | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
+| Every `debug_assert!` of SymCrypt's code holds, as a `requires`, `ensures`, loop invariant or `prove!`: every coefficient is below q (a ghost invariant of `PolyElement`), and the intermediate bounds of the reductions and accumulations (3494, 4698, 8026, 1368, and the centred binomial range [−2, 2]) | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
+| Every run of the driver's executable has no undefined behavior, for any input, and every call that it makes into `mlkem`, `sha3` and `keccak` meets its contract | **Proved**: the driver's verdict | `cli/` |
+| The twin (FIPS 203 in AnTT, transliterated from SymCrypt's Lean spec) gives the answers of 170 known-answer tests from NIST ACVP (ML-KEM-768 and ML-KEM-1024), C2SP CCTV and Wycheproof, including whole KeyGen, Encaps and Decaps, under AnTT's default step limit | **Proved**, by `refl` (whole functions by joining proved pieces) | `fips203/kats/` |
+| The twin's BitsToBytes and BytesToBits equal those of rattle-sha3's FIPS 202 twin on every input | **Proved** | `fips203/specs/Conversions.antt` |
+| The twin says what FIPS 203 says | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |
+| Key generation, encapsulation and decapsulation give FIPS 203's outputs | **Tested only**: the code has no functional contract against the twin yet | `tests/` |
+
+## The tests
+
+All run on the verified driver, and all pass:
+
+| Suite | ML-KEM-768 | ML-KEM-1024 | What it covers |
+|---|---|---|---|
+| NIST ACVP (`tests/vectors.py`) | 80 | 80 | key generation, encapsulation, decapsulation of valid and modified ciphertexts, and the encapsulation- and decapsulation-key checks |
+| Wycheproof | 736 | 742 | key generation from seeds; decapsulation, including `Strcmp` and `MalleableCiphertext` cases and wrong lengths; encapsulation, including `ModulusOverflow` keys; semi-expanded decapsulation keys |
+| C2SP CCTV | 785 | 1,045 | encapsulation keys that fail the modulus check (780 and 1,040), `strcmp` ciphertexts, "unlucky" keys whose matrix needs many XOF reads, and the intermediate-values run |
+| Go's `crypto/mlkem` accumulated test | 100 and 10,000 tests (and 1,000,000 with `--million`) | — | the hash of every output of deterministic key generations, encapsulations, and decapsulations of valid and random ciphertexts |
+| OpenSSL 3.5 interoperability (`tests/openssl.py`) | 100 per seed | 100 per seed | 25 key pairs from the same seeds: equal keys; OpenSSL encapsulates, the driver decapsulates; the driver encapsulates, OpenSSL decapsulates; a tampered ciphertext gives both the same implicit-rejection secret |
+
+**CCTV's vectors follow FIPS 203's draft.** Its README says so: they target FIPS 203 ipd,
+whose key generation hashes G(d) where the final standard hashes G(d ‖ k). So the values that
+key generation derives from d (its `ek` and `dk`, and its accumulated hashes) can't match a
+final-standard implementation, and the tests use only the parts that the change doesn't touch.
+Go's accumulated test is for the final standard, and the driver's `accumulate-without-dk`
+reproduces its published hashes for 100, 10,000 and 1,000,000 tests. With G(d) put back,
+the code also reproduces CCTV's hashes (see [docs/PORTING.md](docs/PORTING.md)).
+
+**Planted bugs.** By hand during development (the patches are not in this repository):
+dropping the mask in `mod_reduce`, an off-by-one loop bound in compress-and-encode, one
+Montgomery twiddle constant changed by 1, a wrong source step in the binomial sampler, and the
+driver without its even-length check on hex each failed the build. Eighteen bugs planted in
+the twin (a wrong ζ, Compress rounding down, swapped matrix indices, a missing domain
+separator, swapped Decaps branches, and others) each failed its known answers;
+[docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) has the table.
+
+## Constant time
+
+Rattle makes no claim about timing. The port keeps SymCrypt's branch-free code on secret data
+(masks and wrapping arithmetic, a constant-time compare and copy for implicit rejection, and no
+division), and [docs/PORTING.md](docs/PORTING.md) lists every place where its instructions
+differ from SymCrypt's. In the optimized driver, by reading its machine code:
+
+- No `div` or `idiv` instruction is in ML-KEM's code (the 35 in the executable are in the heap
+  allocator and runtime).
+- The ciphertext comparison of decapsulation accumulates XOR differences without an early exit
+  (vectorized), and the selection of the implicit-rejection secret is a mask and blend, with
+  no branch on the comparison's result.
+
+Not done: a mechanical secret-tracking check of the whole executable (for example with
+Valgrind's memcheck, marking secrets as undefined). Known, and inherited from SymCrypt: the
+import of a malformed decapsulation key returns early at the first coefficient of s that is
+not below q. Wipes are plain stores, which an optimizer may remove.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `fips203/specs/Fips203.antt` | The twin: FIPS 203 in AnTT |
+| `fips203/kats/` | Known-answer tests as theorems about the twin (generated by `tools/antt_kats_203.py`) |
+| `mlkem/` | The port: `src/` (from SymCrypt's `mlkem.rs`, `ntt.rs`, `key.rs`, `hash.rs`, `workflow.rs` and `common.rs`) and `proofs/` |
+| `cli/` | The test driver: a proved program, whose verdict covers the executable that the tests run |
+| `tests/` | The vector and OpenSSL tests |
+| `testdata/` | NIST ACVP, Wycheproof and CCTV vectors, with their sources and hashes in `testdata/SOURCES.md` |
+| `tools/` | The KAT generator and its CCTV reader |
+| `docs/` | The review of the twin against FIPS 203, and the changes from SymCrypt's Rust |
+
+## Building and testing
+
+Rattle publishes no binaries, so build its compiler from source. Clone
+[anthropics/rattle](https://github.com/anthropics/rattle) next to this repository, as
+`../rattle`, check out commit `3237c1496`, and run `./bootstrap.sh` in `../rattle/rattle`. It
+takes hours (2 h 12 min on 8 cores for us). Its build is reproducible, so
+`../rattle/rattle/build/rattle` should have SHA-256
+`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Bazel fetches rattle-sha3
+itself, at the commit pinned in `MODULE.bazel`.
+
+Then, with [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`:
+
+```sh
+bazel build //fips203 //fips203/kats //mlkem //cli:mlkemcli   # exit 0: the proofs check, and the driver has its verdict
+python3 -I tests/vectors.py bazel-bin/cli/mlkemcli             # add --million for Go's 1,000,000-test hash
+python3 -I tests/openssl.py bazel-bin/cli/mlkemcli 25 1        # needs OpenSSL 3.5 or later
+```
+
+The first build also checks the proofs of Rattle's standard library and of rattle-sha3:
+about 4 minutes on 8 cores. Settings for one machine, such as `--jobs`, go in an untracked
+`user.bazelrc`. To regenerate the known-answer tests, run `python3 -I tools/antt_kats_203.py`.
+
+## What to trust
+
+To believe the proved claims, read:
+
+- the contracts in `mlkem/src/` (in particular the ghost invariant of `PolyElement` and the
+  `requires` and `ensures` of the arithmetic in `ntt.rt`);
+- the twin, `fips203/specs/Fips203.antt`, against FIPS 203
+  ([docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) is our reading of it), and the FIPS 202 twin of
+  rattle-sha3 that it builds on.
+
+Nothing else in `specs/` or `proofs/` needs reading, since AnTT checks it. Beyond that, the
+claims rest on Rattle's
+[trusted base](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md),
+which includes its front end, AnTT, and a model of x86 and Linux. AnTT's native arithmetic on
+natural numbers (its built-in `nat` extension, which Rattle's own logic enables) is part of
+that base, and matters most for the known-answer tests, which compute with the twin.
+
+## Licences
+
+This repository is under the MIT License ([LICENSE](LICENSE)), except for material from other
+projects, which keeps its own licence. [NOTICE](NOTICE) lists the sources.
+
+- Files ported from SymCrypt keep SymCrypt's MIT licence, and say so in their headers: the
+  files of `mlkem/src/`, and in substance `fips203/specs/Fips203.antt`, which transliterates
+  SymCrypt's Lean specification. The licence text is in
+  [third_party/symcrypt/LICENSE.txt](third_party/symcrypt/LICENSE.txt).
+- `MODULE.bazel` and `.bazelrc` copy some of Rattle's settings, and those keep Rattle's
+  Apache-2.0 licence ([third_party/rattle/LICENSE.txt](third_party/rattle/LICENSE.txt)).
+- The test vectors keep their own terms: NIST's are works of the US government, Wycheproof's
+  are Apache-2.0, and CCTV's are CC0 1.0.

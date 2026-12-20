@@ -8,15 +8,22 @@ Sources (testdata/SOURCES.md has commits and hashes):
 - Wycheproof: key generation from seeds, decapsulation after key generation (with Strcmp
   and MalleableCiphertext cases), encapsulation (with ModulusOverflow keys), and
   semi-expanded decapsulation keys.
-- CCTV: strcmp, unlucky SampleNTT draws, keys that fail the modulus check, the
-  intermediate-values run, and the accumulated 10,000-test hash.
+- CCTV: strcmp, unlucky SampleNTT draws, keys that fail the modulus check, and the
+  intermediate-values run. CCTV's vectors follow FIPS 203's draft (ipd), whose key
+  generation hashes G(d) where the final standard hashes G(d ‖ k). So the values that key
+  generation produces from d (ek, dk, and CCTV's accumulated hashes) don't apply, and only
+  their encapsulation, decapsulation and key-check parts are used.
+- Go's crypto/mlkem TestAccumulated (final FIPS 203, ML-KEM-768): the accumulated hash of
+  10,000 deterministic key generations, encapsulations and decapsulations (and of 1,000,000
+  with --million).
 
 Each request names its parameter set: `keygen 768 SEEDHEX`, `encaps 1024 EKHEX MHEX`, and so
 on.
 
-The driver takes fixed-size inputs, so a vector with a wrong length can't be expressed in
-its API. Each such vector is sent in a process of its own, which must exit with status 2
-(malformed input) and print nothing.
+An encapsulation key, decapsulation key or ciphertext of the wrong length fails FIPS 203's
+input checks, so the driver answers `invalid`. A seed of the wrong length can't be expressed
+in the API at all: each such vector is sent in a process of its own, which must exit with
+status 2 (malformed input) and print nothing.
 """
 
 import gzip
@@ -26,9 +33,11 @@ import subprocess
 import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata")
-ACCUMULATED_10K = {
-    768: "f7db260e1137a742e05fe0db9525012812b004d29040a5b606aad3d134b548d3",
-    1024: "47ac888fe61544efc0518f46094b4f8a600965fc89822acb06dc7169d24f3543",
+# Go's src/crypto/internal/fips140/mlkem/mlkem_test.go, TestAccumulated (testdata/SOURCES.md).
+GO_ACCUMULATED = {
+    100: "1114b1b6699ed191734fa339376afa7e285c9e6acf6ff0177d346696ce564415",
+    10000: "8a518cc63da366322a8e7a818c7a0d63483cb3528d34a4cf42f35d5ad73f22fc",
+    1000000: "424bf8f0e8ae99b78d788a6e2e8e9cdaf9773fc0c08a6f433507cb559edfd0f0",
 }
 SIZES = {768: (1184, 2400, 1088), 1024: (1568, 3168, 1568)}  # ek, dk, ciphertext
 SEED, M, K = 64, 32, 32
@@ -157,7 +166,7 @@ def wycheproof(binary, ps):
             suite.reject(name + " (seed)", f"keygen {ps} {t['seed'] or '-'}")
         elif not sized(t["c"], CT):
             assert t["result"] == "invalid", name
-            suite.reject(name + " (ciphertext)", f"decaps {ps} {dk_of[t['tcId']]} {t['c'] or '-'}")
+            suite.add(name + " (ciphertext length)", f"decaps {ps} {dk_of[t['tcId']]} {t['c'] or '00'}", "invalid")
         else:
             assert t["result"] == "valid", name
             suite.add(name + " (ek)", f"keygen {ps} {t['seed']}", f"{t['ek']} {dk_of[t['tcId']]}")
@@ -167,10 +176,7 @@ def wycheproof(binary, ps):
     for group in j["testGroups"]:
         for t in group["tests"]:
             name = f"Wycheproof encaps {t['tcId']} {','.join(t['flags'])}".rstrip()
-            if not sized(t["ek"], EK):
-                assert t["result"] == "invalid", name
-                suite.reject(name, f"encaps {ps} {t['ek'] or '-'} {t['m']}")
-            elif t["result"] == "invalid":
+            if t["result"] == "invalid":
                 suite.add(name, f"encaps {ps} {t['ek']} {t['m']}", "invalid")
             else:
                 suite.add(name, f"encaps {ps} {t['ek']} {t['m']}", f"{t['c']} {t['K']}")
@@ -179,11 +185,8 @@ def wycheproof(binary, ps):
     for group in j["testGroups"]:
         for t in group["tests"]:
             name = f"Wycheproof semi-expanded {t['tcId']} {','.join(t['flags'])}".rstrip()
-            if not sized(t["dk"], DK) or not sized(t["c"], CT):
-                assert t["result"] == "invalid", name
-                suite.reject(name, f"decaps {ps} {t['dk'] or '-'} {t['c'] or '-'}")
-            elif t["result"] == "invalid":
-                suite.add(name, f"decaps {ps} {t['dk']} {t['c']}", "invalid")
+            if t["result"] == "invalid":
+                suite.add(name, f"decaps {ps} {t['dk'] or '00'} {t['c'] or '00'}", "invalid")
             else:
                 suite.add(name, f"decaps {ps} {t['dk']} {t['c']}", t["K"])
     return suite.run(binary)
@@ -194,7 +197,7 @@ def cctv(binary, ps):
     for i, b in enumerate(blocks(f"cctv/strcmp-ML-KEM-{ps}.txt")):
         suite.add(f"CCTV strcmp {i}", f"decaps {ps} {b['dk']} {b['c']}", b["K"])
     for i, b in enumerate(blocks(f"cctv/unluckysample-ML-KEM-{ps}.txt")):
-        suite.add(f"CCTV unlucky keygen {i}", f"keygen {ps} {b['d']}{b['z']}", f"{b['ek']} {b['dk']}")
+        # Encapsulation and decapsulation sample Â from ek's ρ, which needs many XOF reads.
         suite.add(f"CCTV unlucky encaps {i}", f"encaps {ps} {b['ek']} {b['m']}", f"{b['c']} {b['K']}")
         suite.add(f"CCTV unlucky decaps {i}", f"decaps {ps} {b['dk']} {b['c']}", b["K"])
     with gzip.open(os.path.join(ROOT, f"cctv/modulus-ML-KEM-{ps}.txt.gz"), "rt") as f:
@@ -203,16 +206,22 @@ def cctv(binary, ps):
     last = {}
     for b in blocks(f"cctv/intermediate-ML-KEM-{ps}.txt"):
         last.update(b)
-    suite.add("CCTV intermediate keygen", f"keygen {ps} {last['d']}{last['z']}", f"{last['ek']} {last['dk']}")
     suite.add("CCTV intermediate encaps", f"encaps {ps} {last['ek']} {last['m']}", f"{last['c']} {last['K']}")
     suite.add("CCTV intermediate decaps", f"decaps {ps} {last['dk']} {last['c']}", last["K"])
-    suite.add("CCTV accumulated 10,000", f"accumulate {ps} 10000", ACCUMULATED_10K[ps])
+    return suite.run(binary)
+
+
+def go_accumulated(binary, million):
+    suite = Suite("ML-KEM-768 Go accumulated")
+    for n in (100, 10000) + ((1000000,) if million else ()):
+        suite.add(f"Go TestAccumulated {n:,}", f"accumulate-without-dk 768 {n}", GO_ACCUMULATED[n])
     return suite.run(binary)
 
 
 def main():
     binary = sys.argv[1]
     failures = sum(suite(binary, ps) for ps in (768, 1024) for suite in (acvp, wycheproof, cctv))
+    failures += go_accumulated(binary, "--million" in sys.argv[2:])
     sys.exit(1 if failures else 0)
 
 
