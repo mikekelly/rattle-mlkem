@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.mlkem.crate.given use poly_element_add_in_place-given
+from Rattle.mlkem.specs use reduced
+from RattleGenerated.Prelude use length, ◌≡◌
+
+abbrev pub poly_element_add_in_place {𝓁} : poly_element_add_in_place-given {𝓁, _}
+poly_element_add_in_place = record {
+  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+}

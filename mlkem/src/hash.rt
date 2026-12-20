@@ -1,0 +1,96 @@
+// Ported from SymCrypt, SymCRust/src/mlkem/hash.rs (feature/verifiedcrypto, c2e575a).
+// Copyright (c) Microsoft Corporation. Licensed under the MIT license.
+// Modified for Rattle, 2026-12-20: see docs/PORTING.md.
+
+//
+// hash.rs   Wrapper around Keccak for sharing ML-KEM Keccak states
+//
+
+// Note (Rust): As an internal client, we directly act on KeccakState rather than the more
+// straightforward approach of using a tagged union of our defined variants.
+// This is to avoid unnecessary drops when reusing a state for different higher level algorithms.
+//
+// Note (Rattle): rattle-sha3's `KeccakState` keeps `init` crate-private and has no `Clone`, so
+// `init` here makes a new state with the algorithm's constructor, and the callers that clone a
+// state absorb its input again instead (see docs/PORTING.md).
+
+use sha3::KeccakState;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum MlKemHashAlg {
+    None,
+    Shake128,
+    Shake256,
+    Sha3_256,
+    Sha3_512,
+}
+
+///
+/// A custom hash state for ML-KEM so that we can flexibly
+/// swap between different hash algorithms as needed without
+/// invoking drop each time.
+///
+#[derive(Drop)]
+pub(crate) struct MlKemHashState {
+    state: KeccakState,
+    alg: MlKemHashAlg,
+}
+
+impl MlKemHashState {
+    /// SymCrypt's `MlKemHashState::default()`: no algorithm yet.
+    pub(crate) fn new() -> MlKemHashState
+        ensures { result.alg ≡ types.hash-MlKemHashAlg.None }
+    {
+        MlKemHashState { state: KeccakState::shake128(), alg: MlKemHashAlg::None }
+    }
+
+    pub(crate) fn set_alg(&mut self, alg: MlKemHashAlg)
+        ensures { self.new.alg ≡ alg }
+    {
+        self.alg = alg;
+    }
+
+    pub(crate) fn get_alg(&self) -> MlKemHashAlg
+        ensures { result ≡ self.now.alg }
+    {
+        return self.alg;
+    }
+
+    pub(crate) fn init(&mut self)
+        requires { self.old.alg ≢ types.hash-MlKemHashAlg.None }
+        ensures { self.new.alg ≡ self.old.alg }
+    {
+        // SymCrypt: self.state.init(self.get_block_size(), self.get_padding_value()), where
+        // get_block_size and get_padding_value panic on an invalid hash algorithm.
+        match self.alg {
+            MlKemHashAlg::Shake128 => self.state = KeccakState::shake128(),
+            MlKemHashAlg::Shake256 => self.state = KeccakState::shake256(),
+            MlKemHashAlg::Sha3_256 => self.state = KeccakState::sha3_256(),
+            MlKemHashAlg::Sha3_512 => self.state = KeccakState::sha3_512(),
+            MlKemHashAlg::None => panic!("Invalid hash algorithm"),
+        }
+    }
+
+    pub(crate) fn append(&mut self, data: &[u8])
+        ensures { self.new.alg ≡ self.old.alg }
+    {
+        self.state.append(data);
+    }
+
+    // Note (Rattle): parameters named `result` are `output` here, since a clause's `result` is
+    // the return value.
+    pub(crate) fn result(&mut self, output: &mut [u8])
+        requires { self.old.alg ≢ types.hash-MlKemHashAlg.None }
+        requires { length output.old ≡ specs.result_size self.old.alg }
+        ensures { self.new.alg ≡ self.old.alg }
+    {
+        self.state.extract(output, true);
+    }
+
+    pub(crate) fn extract(&mut self, output: &mut [u8], wipe: bool)
+        requires { (self.old.alg ≡ types.hash-MlKemHashAlg.Shake128) ⊎ (self.old.alg ≡ types.hash-MlKemHashAlg.Shake256) }
+        ensures { self.new.alg ≡ self.old.alg }
+    {
+        self.state.extract(output, wipe);
+    }
+}

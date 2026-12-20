@@ -1,0 +1,436 @@
+//! A test driver for `mlkem`, as a proved program: its verdict covers this file and every
+//! function of `mlkem`, `sha3` and `keccak` that it calls, down to the executable. It promises
+//! nothing about its output, since `mlkem` has no functional contract yet: the tests check that.
+//!
+//! Each line of input is one request, and gets one line of output:
+//! - `keygen SET SEEDHEX`: SEEDHEX is d ‖ z, 64 bytes. Prints `EKHEX DKHEX`.
+//! - `encaps SET EKHEX MHEX`: MHEX is 32 bytes. Prints `CTHEX KHEX`, or `invalid` if the
+//!   encapsulation key fails FIPS 203's input checks (§7.2: its length, or the modulus check).
+//! - `decaps SET DKHEX CTHEX`: prints `KHEX`, or `invalid` if the decapsulation key or the
+//!   ciphertext fails FIPS 203's input checks (§7.3: their lengths, or the hash check), or if
+//!   the key holds a coefficient that is not below q (SymCrypt's import check).
+//! - `accumulate SET N`: runs CCTV's accumulated test (testdata/cctv/README.md) over N tests,
+//!   N below 10^9, and prints the SHAKE-128 hash in hex, or `mismatch` if encapsulation and
+//!   decapsulation disagree on a test's shared secret (or reject its keys).
+//! - `accumulate-without-dk SET N`: the same, but `dk` is not written to the hash, as in Go's
+//!   `crypto/mlkem` TestAccumulated. CCTV's published hashes were made with FIPS 203's draft
+//!   key generation, G(d) without k; Go's are for the final standard (see docs/TESTING.md).
+//!
+//! SET is `768` or `1024`. Hex is read in either case and printed in lower case. Empty lines
+//! are skipped. At a malformed line (an unknown request or set, a wrong number of fields, bad
+//! hex, or a seed or m of the wrong length) it stops, with exit status 2. An input or output
+//! error gives status 1.
+
+#![targets("x86_64-linux")]
+
+/// Reading and writing the protocol's text. None of it makes a system call.
+mod text {
+    /// The value of a hex digit.
+    pub fn hex_value(c: u8) -> Option<u8>
+        ensures { elim result [ Some v ↦ v < 16 | None ↦ ⊤ ] }
+    {
+        if c >= b'0' && c <= b'9' {
+            Some(c - b'0')
+        } else if c >= b'a' && c <= b'f' {
+            Some(c - b'a' + 10)
+        } else if c >= b'A' && c <= b'F' {
+            Some(c - b'A' + 10)
+        } else {
+            None
+        }
+    }
+
+    /// Bytes from hex digits, two to a byte.
+    pub fn unhex(text: &[u8]) -> Option<Vec<u8>> {
+        if text.len() % 2 != 0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut i: usize = 0;
+        while i < text.len() {
+            let high = match hex_value(text[i]) {
+                Some(v) => v,
+                None => return None,
+            };
+            let low = match hex_value(text[i + 1]) {
+                Some(v) => v,
+                None => return None,
+            };
+            out.push(high * 16 + low);
+            i += 2;
+        }
+        Some(out)
+    }
+
+    fn digit(n: u8) -> u8
+        requires { n < 16 }
+    {
+        if n < 10 {
+            b'0' + n
+        } else {
+            b'a' + (n - 10)
+        }
+    }
+
+    /// Appends the bytes in hex.
+    pub fn push_hex(out: &mut Vec<u8>, bytes: &[u8]) {
+        for &b in bytes {
+            out.push(digit(b / 16));
+            out.push(digit(b % 16));
+        }
+    }
+
+    /// The bytes in hex, and a newline.
+    pub fn hex_line(bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_hex(&mut out, bytes);
+        out.push(b'\n');
+        out
+    }
+
+    /// The two byte strings in hex, a space between them, and a newline.
+    pub fn hex_pair(first: &[u8], second: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_hex(&mut out, first);
+        out.push(b' ');
+        push_hex(&mut out, second);
+        out.push(b'\n');
+        out
+    }
+
+    /// The text, and a newline.
+    pub fn line(text: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(text);
+        out.push(b'\n');
+        out
+    }
+
+    /// The pieces of `text` between each `sep`: one more than there are separators.
+    pub fn split(text: &[u8], sep: u8) -> Vec<Vec<u8>> {
+        let mut parts = Vec::new();
+        let mut part = Vec::new();
+        for &c in text {
+            if c == sep {
+                parts.push(part);
+                part = Vec::new();
+            } else {
+                part.push(c);
+            }
+        }
+        parts.push(part);
+        parts
+    }
+
+    /// A decimal number below 10^9.
+    pub fn number(text: &[u8]) -> Option<usize> {
+        if text.is_empty() {
+            return None;
+        }
+        let mut n: usize = 0;
+        for &c in text {
+            if c < b'0' || c > b'9' || n >= 100_000_000 {
+                return None;
+            }
+            n = n * 10 + (c - b'0') as usize;
+        }
+        Some(n)
+    }
+
+    pub fn same(a: &[u8], b: &[u8]) -> bool {
+        a == b
+    }
+}
+
+/// The requests, on `mlkem`'s public functions.
+mod kem {
+    use super::text;
+    use sha3::KeccakState;
+
+    /// The answer when a key or ciphertext fails FIPS 203's input checks.
+    fn invalid() -> Vec<u8> {
+        text::line(b"invalid")
+    }
+
+    /// `EKHEX DKHEX` for the 64-byte seed d ‖ z, or None if the seed has another length.
+    pub fn keygen(is_1024: bool, seed: &[u8]) -> Option<Vec<u8>> {
+        if seed.len() != 64 {
+            return None;
+        }
+        let mut d_z = [0u8; 64];
+        d_z.copy_from_slice(seed);
+        if is_1024 {
+            let mut ek = [0u8; 1568];
+            let mut dk = [0u8; 3168];
+            mlkem::generate_1024(&d_z, &mut ek, &mut dk);
+            Some(text::hex_pair(&ek, &dk))
+        } else {
+            let mut ek = [0u8; 1184];
+            let mut dk = [0u8; 2400];
+            mlkem::generate_768(&d_z, &mut ek, &mut dk);
+            Some(text::hex_pair(&ek, &dk))
+        }
+    }
+
+    /// `CTHEX KHEX`, or `invalid`; None if `m` is not 32 bytes.
+    pub fn encaps(is_1024: bool, ek: &[u8], m: &[u8]) -> Option<Vec<u8>> {
+        if m.len() != 32 {
+            return None;
+        }
+        let mut random = [0u8; 32];
+        random.copy_from_slice(m);
+        let mut secret = [0u8; 32];
+        if is_1024 {
+            if ek.len() != 1568 {
+                return Some(invalid());
+            }
+            let mut key = [0u8; 1568];
+            key.copy_from_slice(ek);
+            let mut ct = [0u8; 1568];
+            if !mlkem::encapsulate_1024(&key, &random, &mut ct, &mut secret) {
+                return Some(invalid());
+            }
+            Some(text::hex_pair(&ct, &secret))
+        } else {
+            if ek.len() != 1184 {
+                return Some(invalid());
+            }
+            let mut key = [0u8; 1184];
+            key.copy_from_slice(ek);
+            let mut ct = [0u8; 1088];
+            if !mlkem::encapsulate_768(&key, &random, &mut ct, &mut secret) {
+                return Some(invalid());
+            }
+            Some(text::hex_pair(&ct, &secret))
+        }
+    }
+
+    /// `KHEX`, or `invalid`.
+    pub fn decaps(is_1024: bool, dk: &[u8], ct: &[u8]) -> Vec<u8> {
+        let mut secret = [0u8; 32];
+        if is_1024 {
+            if dk.len() != 3168 || ct.len() != 1568 {
+                return invalid();
+            }
+            let mut key = [0u8; 3168];
+            key.copy_from_slice(dk);
+            let mut ciphertext = [0u8; 1568];
+            ciphertext.copy_from_slice(ct);
+            if !mlkem::decapsulate_1024(&key, &ciphertext, &mut secret) {
+                return invalid();
+            }
+        } else {
+            if dk.len() != 2400 || ct.len() != 1088 {
+                return invalid();
+            }
+            let mut key = [0u8; 2400];
+            key.copy_from_slice(dk);
+            let mut ciphertext = [0u8; 1088];
+            ciphertext.copy_from_slice(ct);
+            if !mlkem::decapsulate_768(&key, &ciphertext, &mut secret) {
+                return invalid();
+            }
+        }
+        text::hex_line(&secret)
+    }
+
+    /// CCTV's accumulated test for ML-KEM-768 (testdata/cctv/README.md), or without `dk`.
+    pub fn accumulate_768(count: usize, write_dk: bool) -> Vec<u8> {
+        let mut rng = KeccakState::shake128();
+        let mut sink = KeccakState::shake128();
+        let mut d_z = [0u8; 64];
+        let mut m = [0u8; 32];
+        let mut ct_random = [0u8; 1088];
+        let mut ek = [0u8; 1184];
+        let mut dk = [0u8; 2400];
+        let mut ct = [0u8; 1088];
+        let mut k = [0u8; 32];
+        let mut k_decaps = [0u8; 32];
+        let mut k_random = [0u8; 32];
+        let mut done: usize = 0;
+        while done < count {
+            // d, z, m and ct, drawn in that order.
+            rng.extract(&mut d_z, false);
+            rng.extract(&mut m, false);
+            rng.extract(&mut ct_random, false);
+
+            mlkem::generate_768(&d_z, &mut ek, &mut dk);
+            if !mlkem::encapsulate_768(&ek, &m, &mut ct, &mut k) {
+                return text::line(b"mismatch");
+            }
+            if !mlkem::decapsulate_768(&dk, &ct, &mut k_decaps) || !text::same(&k, &k_decaps) {
+                return text::line(b"mismatch");
+            }
+            if !mlkem::decapsulate_768(&dk, &ct_random, &mut k_random) {
+                return text::line(b"mismatch");
+            }
+
+            sink.append(&ek);
+            if write_dk {
+                sink.append(&dk);
+            }
+            sink.append(&ct);
+            sink.append(&k);
+            sink.append(&k_random);
+            done += 1;
+        }
+        let mut digest = [0u8; 32];
+        sink.extract(&mut digest, false);
+        text::hex_line(&digest)
+    }
+
+    /// CCTV's accumulated test for ML-KEM-1024 (testdata/cctv/README.md), or without `dk`.
+    pub fn accumulate_1024(count: usize, write_dk: bool) -> Vec<u8> {
+        let mut rng = KeccakState::shake128();
+        let mut sink = KeccakState::shake128();
+        let mut d_z = [0u8; 64];
+        let mut m = [0u8; 32];
+        let mut ct_random = [0u8; 1568];
+        let mut ek = [0u8; 1568];
+        let mut dk = [0u8; 3168];
+        let mut ct = [0u8; 1568];
+        let mut k = [0u8; 32];
+        let mut k_decaps = [0u8; 32];
+        let mut k_random = [0u8; 32];
+        let mut done: usize = 0;
+        while done < count {
+            // d, z, m and ct, drawn in that order.
+            rng.extract(&mut d_z, false);
+            rng.extract(&mut m, false);
+            rng.extract(&mut ct_random, false);
+
+            mlkem::generate_1024(&d_z, &mut ek, &mut dk);
+            if !mlkem::encapsulate_1024(&ek, &m, &mut ct, &mut k) {
+                return text::line(b"mismatch");
+            }
+            if !mlkem::decapsulate_1024(&dk, &ct, &mut k_decaps) || !text::same(&k, &k_decaps) {
+                return text::line(b"mismatch");
+            }
+            if !mlkem::decapsulate_1024(&dk, &ct_random, &mut k_random) {
+                return text::line(b"mismatch");
+            }
+
+            sink.append(&ek);
+            if write_dk {
+                sink.append(&dk);
+            }
+            sink.append(&ct);
+            sink.append(&k);
+            sink.append(&k_random);
+            done += 1;
+        }
+        let mut digest = [0u8; 32];
+        sink.extract(&mut digest, false);
+        text::hex_line(&digest)
+    }
+}
+
+/// Whether the parameter set is ML-KEM-1024 (Some(true)) or ML-KEM-768 (Some(false)).
+fn set_of(word: &[u8]) -> Option<bool> {
+    if text::same(word, b"768") {
+        Some(false)
+    } else if text::same(word, b"1024") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// The line to print for one line of input, or None if it is malformed.
+fn answer(line: &[u8]) -> Option<Vec<u8>> {
+    let mut text = line;
+    if !text.is_empty() && text[text.len() - 1] == b'\n' {
+        text = text.split_at(text.len() - 1).0;
+    }
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let fields = text::split(text, b' ');
+    if fields.len() < 3 {
+        return None;
+    }
+    let is_1024 = match set_of(fields[1].as_slice()) {
+        Some(it) => it,
+        None => return None,
+    };
+    let request = fields[0].as_slice();
+    let without_dk = text::same(request, b"accumulate-without-dk");
+    if text::same(request, b"accumulate") || without_dk {
+        if fields.len() != 3 {
+            return None;
+        }
+        let count = match text::number(fields[2].as_slice()) {
+            Some(n) => n,
+            None => return None,
+        };
+        if is_1024 {
+            return Some(kem::accumulate_1024(count, !without_dk));
+        }
+        return Some(kem::accumulate_768(count, !without_dk));
+    }
+    if text::same(request, b"keygen") {
+        if fields.len() != 3 {
+            return None;
+        }
+        let seed = match text::unhex(fields[2].as_slice()) {
+            Some(bytes) => bytes,
+            None => return None,
+        };
+        return kem::keygen(is_1024, seed.as_slice());
+    }
+    if fields.len() != 4 {
+        return None;
+    }
+    let first = match text::unhex(fields[2].as_slice()) {
+        Some(bytes) => bytes,
+        None => return None,
+    };
+    let second = match text::unhex(fields[3].as_slice()) {
+        Some(bytes) => bytes,
+        None => return None,
+    };
+    if text::same(request, b"encaps") {
+        return kem::encaps(is_1024, first.as_slice(), second.as_slice());
+    }
+    if text::same(request, b"decaps") {
+        return Some(kem::decaps(is_1024, first.as_slice(), second.as_slice()));
+    }
+    None
+}
+
+/// Standard input and output.
+mod serving {
+    use std::io::{self, BufWriter, Write};
+
+    /// Answers each line until the input ends. Ok(false) if a line was malformed.
+    #[unconfined]
+    pub fn serve() -> io::Result<bool> {
+        let input = io::stdin();
+        let mut output = BufWriter::new(io::stdout());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                break;
+            }
+            match super::answer(line.as_bytes()) {
+                Some(text) => output.write_all(text.as_slice())?,
+                None => {
+                    output.flush()?;
+                    return Ok(false);
+                }
+            }
+        }
+        output.flush()?;
+        Ok(true)
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    match serving::serve() {
+        Ok(true) => 0,
+        Ok(false) => 2,
+        Err(_) => 1,
+    }
+}

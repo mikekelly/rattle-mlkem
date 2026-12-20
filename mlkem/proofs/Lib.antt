@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.Bits use bit_laws
+from Rattle.mlkem.specs use reduced
+
+pub reduced-set : (xs : List ℕ) (i v : ℕ) → reduced xs → v < 3329 → reduced (set xs i v)
+reduced-set xs i v all small j w at =
+  elim (at_set xs i j v at) [
+    inl same ↦ grind_qf only (same.0, same.1, small)
+  | inr other ↦ all j w other.1
+  ]
+
+pub reduced-replicate : (n v : ℕ) → v < 3329 → reduced (replicate n v)
+reduced-replicate n v small j w at =
+  let below : j < n = grind (at_bound (replicate n v) j at, lengths) in
+  let there : get_elem? (replicate n v) j ≡ Some v = at_replicate n j v below in
+  grind_qf only (at, there, small)
+
+pub ruleset default_tactic = (with_elements, bit_laws, reduced-set, reduced-replicate)

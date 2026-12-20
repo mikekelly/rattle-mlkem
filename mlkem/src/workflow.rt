@@ -1,0 +1,107 @@
+// Ported from SymCrypt, SymCRust/src/mlkem/workflow.rs (feature/verifiedcrypto, c2e575a).
+// Copyright (c) Microsoft Corporation. Licensed under the MIT license.
+// Modified for Rattle, 2026-12-20: see docs/PORTING.md.
+
+//! The public API: ML-KEM-768 and ML-KEM-1024 on byte arrays, built from SymCrypt's own
+//! steps as its `workflow.rs` builds them. Randomness is the caller's: these are FIPS 203's
+//! `ML-KEM.KeyGen_internal` and `ML-KEM.Encaps_internal`, with the input checks of §7.2 and
+//! §7.3 (the arrays' sizes are the type checks), and `ML-KEM.Decaps`.
+//!
+//! - `generate_*(seed, ek, dk)`: `seed` is d ‖ z, and the keys are written to `ek` and `dk`.
+//! - `encapsulate_*(ek, m, ct, secret)`: false, with nothing meaningful written, if `ek` fails
+//!   the modulus check; otherwise true, with the ciphertext and shared secret written.
+//! - `decapsulate_*(dk, ct, secret)`: false if `dk` fails the hash check, or (as SymCrypt's
+//!   import checks) if a coefficient of its s or t is not below q; otherwise true, with the
+//!   shared secret written, which on a bad ciphertext is the implicit rejection secret.
+//!
+//! SampleNTT has no proved bound on its loop, so key generation, and the import of a key in
+//! encapsulation and decapsulation, are `#[partial]`: proved never to panic, but not to end.
+
+use crate::common::*;
+use crate::key;
+use crate::key::{Format, Params};
+
+/// **Alice.** Full key from `seed`, exported as (public, private) blobs.
+#[partial]
+#[never_panics]
+fn alice_setup(params: Params, seed: &[u8; 64], enc: &mut [u8], dec: &mut [u8]) -> bool {
+    let mut key = key::key_allocate(params);
+    if crate::key_set_value(seed, Format::PrivateSeed, &mut key) != Error::NoError {
+        return false;
+    }
+    if crate::key_get_value(&key, enc, Format::EncapsulationKey) != Error::NoError {
+        return false;
+    }
+    if crate::key_get_value(&key, dec, Format::DecapsulationKey) != Error::NoError {
+        return false;
+    }
+    true
+}
+
+/// **Bob.** Import a public blob and encapsulate.
+#[partial]
+#[never_panics]
+fn bob_encapsulate(params: Params, ek: &[u8], r: &[u8; 32], secret: &mut [u8; 32], ct: &mut [u8]) -> bool {
+    let mut key = key::key_allocate(params);
+    if crate::key_set_value(ek, Format::EncapsulationKey, &mut key) != Error::NoError {
+        return false;
+    }
+    crate::encapsulate_ex(&key, r, secret, ct) == Error::NoError
+}
+
+/// **Alice (recipient).** Load the decapsulation-key blob and decapsulate Bob's ciphertext.
+#[partial]
+#[never_panics]
+fn alice_decapsulate(params: Params, dk: &[u8], ct: &[u8], secret: &mut [u8; 32]) -> bool {
+    let mut key = key::key_allocate(params);
+    if crate::key_set_value(dk, Format::DecapsulationKey, &mut key) != Error::NoError {
+        return false;
+    }
+    crate::decapsulate(&key, ct, secret) == Error::NoError
+}
+
+/// ML-KEM-768 key generation from `seed` = d ‖ z.
+#[partial]
+#[never_panics]
+pub fn generate_768(seed: &[u8; 64], ek: &mut [u8; 1184], dk: &mut [u8; 2400]) {
+    let ok = alice_setup(Params::MlKem768, seed, ek, dk);
+    prove! { ok ≡ true };
+}
+
+/// ML-KEM-768 encapsulation with randomness `m`. False if `ek` fails the modulus check.
+#[partial]
+#[never_panics]
+pub fn encapsulate_768(ek: &[u8; 1184], m: &[u8; 32], ct: &mut [u8; 1088], secret: &mut [u8; 32]) -> bool {
+    bob_encapsulate(Params::MlKem768, ek, m, secret, ct)
+}
+
+/// ML-KEM-768 decapsulation. False if `dk` fails the hash check (or holds a coefficient not
+/// below q); otherwise true, with implicit rejection on a bad ciphertext.
+#[partial]
+#[never_panics]
+pub fn decapsulate_768(dk: &[u8; 2400], ct: &[u8; 1088], secret: &mut [u8; 32]) -> bool {
+    alice_decapsulate(Params::MlKem768, dk, ct, secret)
+}
+
+/// ML-KEM-1024 key generation from `seed` = d ‖ z.
+#[partial]
+#[never_panics]
+pub fn generate_1024(seed: &[u8; 64], ek: &mut [u8; 1568], dk: &mut [u8; 3168]) {
+    let ok = alice_setup(Params::MlKem1024, seed, ek, dk);
+    prove! { ok ≡ true };
+}
+
+/// ML-KEM-1024 encapsulation with randomness `m`. False if `ek` fails the modulus check.
+#[partial]
+#[never_panics]
+pub fn encapsulate_1024(ek: &[u8; 1568], m: &[u8; 32], ct: &mut [u8; 1568], secret: &mut [u8; 32]) -> bool {
+    bob_encapsulate(Params::MlKem1024, ek, m, secret, ct)
+}
+
+/// ML-KEM-1024 decapsulation. False if `dk` fails the hash check (or holds a coefficient not
+/// below q); otherwise true, with implicit rejection on a bad ciphertext.
+#[partial]
+#[never_panics]
+pub fn decapsulate_1024(dk: &[u8; 3168], ct: &[u8; 1568], secret: &mut [u8; 32]) -> bool {
+    alice_decapsulate(Params::MlKem1024, dk, ct, secret)
+}

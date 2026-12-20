@@ -1,0 +1,61 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg
+
+-- The constants of SymCrypt's ntt.rs, as numbers.
+abbrev pub Q : ℕ
+Q = 3329
+
+-- MAX_COEFF_PRODUCT = (Q - 1) * (Q - 1)
+abbrev pub MAX_COEFF_PRODUCT : ℕ
+MAX_COEFF_PRODUCT = 11075584
+
+abbrev pub MAX_FIRST_STEP_REDUCTION : ℕ
+MAX_FIRST_STEP_REDUCTION = 3494
+
+-- MAX_A1_B1_ZETA_POW = MAX_FIRST_STEP_REDUCTION * MAX_ZETA_TWO_TIMES_BIT_REV_PLUS_1_TIMES_R = 3494 * 3254
+abbrev pub MAX_A1_B1_ZETA_POW : ℕ
+MAX_A1_B1_ZETA_POW = 11369476
+
+-- Every coefficient is below Q: the invariant of a PolyElement.
+abbrev pub reduced : List ℕ → Type 0
+reduced xs = (i v : ℕ) → get_elem? xs i ≡ Some v → v < 3329
+
+-- What a wipe leaves.
+abbrev pub all_zero : List ℕ → Type 0
+all_zero xs = (i v : ℕ) → get_elem? xs i ≡ Some v → v ≡ 0
+
+-- The parameter sets that the key supports: ML-KEM-768 and ML-KEM-1024. These are the facts
+-- that the code's bounds rest on; the ciphertext fits SIZEOF_MAX_CIPHERTEXT.
+abbrev pub valid_params : InternalParams → Type 0
+valid_params p =
+    (2 ≤ p.n_rows) × (p.n_rows ≤ 4) × (p.n_eta1 ≡ 2) × (p.n_eta2 ≡ 2)
+  × (0 < p.n_bits_of_u) × (p.n_bits_of_u < 12) × (0 < p.n_bits_of_v) × (p.n_bits_of_v < 12)
+  × (p.n_rows * p.n_bits_of_u * 32 + p.n_bits_of_v * 32 ≤ 1568)
+
+-- SymCrypt's get_result_size, as the debug_assert in `result` uses it.
+abbrev pub result_size : MlKemHashAlg → ℕ
+result_size a = elim a [
+    MlKemHashAlg.None ↦ 0
+  | MlKemHashAlg.Shake128 ↦ 32
+  | MlKemHashAlg.Shake256 ↦ 64
+  | MlKemHashAlg.Sha3_256 ↦ 32
+  | MlKemHashAlg.Sha3_512 ↦ 64
+  ]
+
+-- How much one poly_element_mul_and_accumulate may add to an entry of the accumulator:
+-- a0*b0 + red(a1*b1)*zeta at even entries, a0*b1 + a1*b0 at odd ones.
+abbrev pub acc_bound : ℕ → ℕ
+acc_bound k = cond (eqb (k % 2) 0) (MAX_COEFF_PRODUCT + MAX_A1_B1_ZETA_POW) (2 * MAX_COEFF_PRODUCT)
+
+-- An accumulator that holds at most n such sums.
+abbrev pub acc_le : List ℕ → ℕ → Type 0
+acc_le pa n = (k v : ℕ) → get_elem? pa k ≡ Some v → v ≤ n * acc_bound k
+
+-- Each entry grew by at most one such sum.
+abbrev pub acc_grows : List ℕ → List ℕ → Type 0
+acc_grows old new = (k a b : ℕ) → get_elem? old k ≡ Some a → get_elem? new k ≡ Some b → b ≤ a + acc_bound k

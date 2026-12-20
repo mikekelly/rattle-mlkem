@@ -1,0 +1,27 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The test driver, as a proved program: its verdict covers it and what it calls in //mlkem
+# and in rattle-sha3, down to the executable. It reads requests on stdin and prints results.
+rattle_binary(
+    name = "mlkemcli",
+    deps = [
+        "//mlkem",
+        "@rattle//library/std",
+        "@rattle_sha3//sha3",
+    ],
+    o3 = True,
+    whole_program = True,
+)
+
+# For development only: the same program, built without checking any proof.
+rattle_binary(
+    name = "mlkemcli_unproved",
+    deps = [
+        "//mlkem",
+        "@rattle//library/std",
+        "@rattle_sha3//sha3",
+    ],
+    o3 = True,
+    proved = False,
+    whole_program = True,
+)

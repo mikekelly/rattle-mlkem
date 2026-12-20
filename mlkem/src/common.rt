@@ -1,0 +1,113 @@
+// Ported from SymCrypt, SymCRust/src/common.rs (feature/verifiedcrypto, c2e575a).
+// Copyright (c) Microsoft Corporation. Licensed under the MIT license.
+// Modified for Rattle, 2026-12-20: see docs/PORTING.md.
+
+//! What ML-KEM uses of SymCrypt's `common.rs`: the error codes, wiping, and the
+//! constant-time comparison and copy.
+
+// The SYMCRYPT_ERROR C enum, mapped to Rust: only the codes that ML-KEM returns.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Error {
+    NoError,
+    WrongKeySize,
+    InvalidBlob,
+    InvalidArgument,
+    IncompatibleFormat,
+}
+
+/// SymCrypt's `wipe_slice`, which calls `SymCryptWipe`, for each element type that ML-KEM wipes.
+pub(crate) fn wipe_slice(pb_dst: &mut [u8])
+    ensures { specs.all_zero pb_dst.new }
+{
+    let mut i = 0;
+    while i < pb_dst.len() {
+        pb_dst[i] = 0;
+        i += 1;
+    }
+}
+
+pub(crate) fn wipe_slice_u16(pb_dst: &mut [u16])
+    ensures { specs.all_zero pb_dst.new }
+{
+    let mut i = 0;
+    while i < pb_dst.len() {
+        pb_dst[i] = 0;
+        i += 1;
+    }
+}
+
+pub(crate) fn wipe_slice_u32(pb_dst: &mut [u32])
+    ensures { specs.all_zero pb_dst.new }
+{
+    let mut i = 0;
+    while i < pb_dst.len() {
+        pb_dst[i] = 0;
+        i += 1;
+    }
+}
+
+/// Compares two byte slices in constant time, ensuring that:
+/// - All bytes from both slices are read
+/// - The comparison time does not depend on where the first difference occurs
+/// - Returns true if all bytes match, false otherwise
+///
+/// Wrapper function for runtime-sized slices, with length equality checked at runtime, generating a panic if lengths differ.
+pub(crate) fn const_time_slices_equal(a: &[u8], b: &[u8]) -> bool
+    requires { length a.now ≡ length b.now }
+{
+    const_time_slices_equal_impl(a, b)
+}
+
+#[inline(never)] // Prevent inlining to help ensure constant-time behavior
+fn const_time_slices_equal_impl(a: &[u8], b: &[u8]) -> bool
+    requires { length a.now ≡ length b.now }
+{
+    let len = a.len();
+    let mut diff: u8 = 0;
+
+    // TODO: consider wider reads for performance (may require explicit alignment)
+
+    // Accumulate all differences without short-circuiting
+    for i in 0..len {
+        let ai = a[i];
+        let bi = b[i];
+        diff |= ai ^ bi;
+    }
+
+    // Return true if no differences were found
+    diff == 0
+}
+
+/// Constant-time memory copy based on a copy size.
+///
+/// Copies bytes from source `a` to destination `b` in constant time,
+/// based on the specified `copy_size`. The function ensures that:
+/// - All bytes from both source and destination are read and all bytes in the destination slice are written
+/// - The copy operation time does not depend on the `copy_size`
+/// - Only the first `copy_size` bytes are copied from `a` to `b`
+///
+/// Wrapper function for static-length arrays, with length equality enforced at compile time.
+pub(crate) fn const_time_array_copy(a: &[u8; 32], b: &mut [u8; 32], copy_size: u32)
+    requires { copy_size ≤ 32 }
+{
+    const_time_slice_copy_impl(a.as_slice(), b.as_mut_slice(), copy_size);
+}
+
+#[inline(never)] // Prevent inlining to help ensure constant-time behavior
+fn const_time_slice_copy_impl(a: &[u8], b: &mut [u8], copy_size: u32)
+    requires { length a.now ≡ length b.old }
+    requires { length a.now < 2 ^ 32 }
+    requires { copy_size ≤ length a.now }
+{
+    let len = a.len();
+
+    // TODO: consider wider reads/writes for performance (may require explicit alignment)
+
+    for i in 0..len {
+        let ai = a[i];
+        let mut bi = b[i];
+        let mask = ((((i as u32).wrapping_sub(copy_size).cast_signed() >> 31).cast_unsigned()) & 0xff) as u8;
+        bi ^= (ai ^ bi) & mask;
+        b[i] = bi;
+    }
+}
