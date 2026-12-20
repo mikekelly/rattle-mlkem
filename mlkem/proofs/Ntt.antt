@@ -16,10 +16,11 @@ from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.mlkem.crate.proofs.Lemmas use
-    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, reduced-of-reduced_below, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
+    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, reduced-of-reduced_below, cbd_digits, digits_le2-shift, reduced-set, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
     coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
 from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
 from native.Bits use bit_and-two-pow-sub-one, bit_laws, two-pow-le-two-pow
+from native.Nat use div-one
 from native.Nat use mul-le-mul
 from RattleLanguage.Target use address_space
 from Rattle.mlkem.specs use acc_bound
@@ -52,7 +53,10 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_decode_and_decompress-overflow_mul-coefficient-goal,
     ntt-matrix_vector_mont_mul_and_add-loop-j-preserved-goal,
     ntt-vector_mont_dot_product-loop-i-preserved-goal,
-    ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal
+    ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal,
+    ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal,
+    ntt-poly_element_sample_cbd_from_bytes-prove-goal,
+    ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal
 
 pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
 ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c known =
@@ -347,3 +351,29 @@ pub ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst {𝓁} :
 ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst known =
   let inv = known.loop-i.invariant in
   record { reduced = reduced-of-reduced_below known.loop-i.pe_dst-c known.loop-i.i inv.4 (omega (inv.5, known.loop-i-test.is)) }
+
+pub ntt-poly_element_sample_cbd_from_bytes-loop-j-init {𝓁} : ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal {𝓁}
+ntt-poly_element_sample_cbd_from_bytes-loop-j-init known =
+  ( rw known.sample_bits.is (cbd_digits known.load_u32_le-sample_bits.result)
+  , known.loop-i.invariant.3
+  , known.loop-i.invariant.4
+  )
+
+pub ntt-poly_element_sample_cbd_from_bytes-prove {𝓁} : ntt-poly_element_sample_cbd_from_bytes-prove-goal {𝓁}
+ntt-poly_element_sample_cbd_from_bytes-prove known =
+  let sb = known.loop-j.sample_bits in
+  let d = known.loop-j.invariant.0 in
+  let d0 : sb % 4 ≤ 2 = rw (sym (div-one sb)) (d 0) in
+  let d1 : sb / 4 % 4 ≤ 2 = d 1 in
+  let low : known.coefficient.result ≡ sb % 16 = known.coefficient.is ∙ bit_and-two-pow-sub-one 4 sb in
+  let first : bit_and known.coefficient.result 3 ≡ known.coefficient.result % 4 =
+    bit_and-two-pow-sub-one 2 known.coefficient.result in
+  (omega (first, low, d0), omega (low, d1))
+
+pub ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved {𝓁} : ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal {𝓁}
+ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved known =
+  let inv = known.loop-j.invariant in
+  ( rw known.sample_bits-2.is (digits_le2-shift known.loop-j.sample_bits inv.0)
+  , reduced-set known.loop-j.pe_dst-c (known.loop-i.i + known.loop-j.j) known.wrapping_add-coefficient.result inv.1 known.prove-3
+  , grind (inv.2, lengths)
+  )

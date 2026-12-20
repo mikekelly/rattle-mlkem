@@ -14,11 +14,12 @@ from native.List use
 from std.Path use ap, subst, sym, ◌∙◌
 from native.Nat use
     add-mod, add-mul, lt_of_mul-lt-mul_right, mod-mul-mod, mul-le-mul_right, mul-mod-mod, mul-mod_left, mul_assoc,
-    mul_left_comm, one-mul, mod-lt, mul-le-mul, mul_comm, pow-add, div-lt_iff_lt-mul, mod-eq_of_lt
+    mul_left_comm, one-mul, mod-lt, mul-le-mul, mul_comm, pow-add, div-lt_iff_lt-mul, mod-eq_of_lt, div-div-eq-div-mul,
+    div-one, div-eq_of_lt
 from native.Bits use
-    bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or, mul-two-pow-lt-two-pow, two-pow-le-two-pow, two-pow-pos,
+    bit_and-div-two-pow, bit_and-le_right, bit_and-mod-two-pow, bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or, mul-two-pow-lt-two-pow, two-pow-le-two-pow, two-pow-pos,
     two-pow-lt-two-pow
-from Rattle.mlkem.specs use acc_bound, acc_grows, acc_le, acc_partial, all_zero, reduced, reduced_below, zero_below
+from Rattle.mlkem.specs use acc_bound, acc_grows, acc_le, acc_partial, all_zero, digits_le2, reduced, reduced_below, zero_below
 
 pub reduced-set : (xs : List ℕ) (i v : ℕ) → reduced xs → v < 3329 → reduced (set xs i v)
 reduced-set xs i v all small j w at =
@@ -319,3 +320,75 @@ reduced_below-take xs i v before small j w below at =
 
 pub reduced-of-reduced_below : (xs : List ℕ) (n : ℕ) → reduced_below xs n → length xs ≤ n → reduced xs
 reduced-of-reduced_below xs n before long j w at = before j w (omega (at_bound xs j at, long)) at
+
+-- Base-4 digits, for CBD with eta = 2: digit j of x is x / 2^(2j) % 4.
+pub div_four_step : (x j : ℕ) → x / 2 ^ (2 * suc j) ≡ x / 4 / 2 ^ (2 * j)
+div_four_step x j =
+  let exponent : 2 * suc j ≡ 2 * j + 2 = omega in
+  let power : 2 ^ (2 * suc j) ≡ 4 * 2 ^ (2 * j) =
+    ap (λ n. 2 ^ n) exponent ∙ pow-add 2 (2 * j) 2 ∙ mul_comm (2 ^ (2 * j)) 4 in
+  rw power (sym (div-div-eq-div-mul x 4 (2 ^ (2 * j))))
+
+-- With no carries: if every digit of A and of B is at most 1, each digit of A + B is their sum.
+pub digits_sum : (j A B : ℕ) → ((i : ℕ) → A / 2 ^ (2 * i) % 4 ≤ 1) → ((i : ℕ) → B / 2 ^ (2 * i) % 4 ≤ 1)
+  → (A + B) / 2 ^ (2 * j) % 4 ≤ 2
+digits_sum zero A B da db =
+  let a0 : A % 4 ≤ 1 = rw (sym (div-one A)) (da 0) in
+  let b0 : B % 4 ≤ 1 = rw (sym (div-one B)) (db 0) in
+  rw (div-one (A + B)) (omega (a0, b0))
+digits_sum (suc j) A B da db =
+  let a0 : A % 4 ≤ 1 = rw (sym (div-one A)) (da 0) in
+  let b0 : B % 4 ≤ 1 = rw (sym (div-one B)) (db 0) in
+  let quarter : (A + B) / 4 ≡ A / 4 + B / 4 = omega (a0, b0) in
+  let da4 : (i : ℕ) → A / 4 / 2 ^ (2 * i) % 4 ≤ 1 = λ i. rw (sym (div_four_step A i)) (da (suc i)) in
+  let db4 : (i : ℕ) → B / 4 / 2 ^ (2 * i) % 4 ≤ 1 = λ i. rw (sym (div_four_step B i)) (db (suc i)) in
+  rw (div_four_step (A + B) j, quarter) (digits_sum j (A / 4) (B / 4) da4 db4)
+
+unfoldable pub digits_ok : ℕ → ℕ → Bool
+digits_ok y zero = true
+digits_ok y (suc n) = leb (y % 4) 1 && digits_ok (y / 4) n
+
+pub digits_ok-at : (n y i : ℕ) → digits_ok y n ≡ true → i < n → y / 2 ^ (2 * i) % 4 ≤ 1
+unfolding digits_ok
+digits_ok-at zero y i ok below = absurd (omega below)
+digits_ok-at (suc n) y zero ok below =
+  let low : leb (y % 4) 1 ≡ true = grind_qf only (ok) in
+  rw (div-one y) (grind low)
+digits_ok-at (suc n) y (suc i) ok below =
+  rw (div_four_step y i) (digits_ok-at n (y / 4) i (grind_qf only (ok)) (omega below))
+
+pub mask_digits_ok : digits_ok 1431655765 16 ≡ true
+unfolding digits_ok
+mask_digits_ok = refl
+
+-- Every digit of 0x55555555 is at most 1, and so is every digit of y & 0x55555555.
+pub mask_digit : (i : ℕ) → 1431655765 / 2 ^ (2 * i) % 4 ≤ 1
+mask_digit i =
+  let cases : (i < 16) ⊎ (16 ≤ i) = omega in
+  elim cases [
+    inl low ↦ digits_ok-at 16 1431655765 i mask_digits_ok low
+  | inr high ↦
+      let big : 2 ^ 32 ≤ 2 ^ (2 * i) = two-pow-le-two-pow 32 (2 * i) (omega high) in
+      let less : 1431655765 < 2 ^ (2 * i) = omega big in
+      rw (div-eq_of_lt less) (omega)
+  ]
+
+pub masked_digits : (y i : ℕ) → bit_and y 1431655765 / 2 ^ (2 * i) % 4 ≤ 1
+masked_digits y i =
+  let d = 2 ^ (2 * i) in
+  let down : bit_and y 1431655765 / d ≡ bit_and (y / d) (1431655765 / d) = bit_and-div-two-pow (2 * i) y 1431655765 in
+  let low : bit_and (y / d) (1431655765 / d) % 4 ≡ bit_and (y / d % 4) (1431655765 / d % 4) =
+    bit_and-mod-two-pow 2 (y / d) (1431655765 / d) in
+  let le : bit_and (y / d % 4) (1431655765 / d % 4) ≤ 1431655765 / d % 4 = bit_and-le_right _ _ in
+  rw (down, low) (omega (le, mask_digit i))
+
+pub cbd_digits : (x : ℕ) → digits_le2 (bit_and x 1431655765 + bit_and (x / 2 ^ 1) 1431655765)
+cbd_digits x j = digits_sum j (bit_and x 1431655765) (bit_and (x / 2 ^ 1) 1431655765)
+  (masked_digits x) (masked_digits (x / 2 ^ 1))
+
+pub digits_le2-shift : (x : ℕ) → digits_le2 x → digits_le2 (x / 2 ^ 4)
+digits_le2-shift x d j =
+  let sixteen : x / 2 ^ 4 ≡ x / 4 / 4 = omega in
+  let twice : x / 2 ^ (2 * suc (suc j)) ≡ x / 4 / 4 / 2 ^ (2 * j) =
+    div_four_step x (suc j) ∙ div_four_step (x / 4) j in
+  rw (sixteen, ← twice) (d (suc (suc j)))

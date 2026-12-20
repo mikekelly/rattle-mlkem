@@ -73,3 +73,7 @@ acc_partial old cur n = (k a b : ℕ) → get_elem? old k ≡ Some a → get_ele
 -- The coefficients before n are below Q (SampleNTT's loop).
 abbrev pub reduced_below : List ℕ → ℕ → Type 0
 reduced_below xs n = (j v : ℕ) → j < n → get_elem? xs j ≡ Some v → v < 3329
+
+-- Every base-4 digit is at most 2: each 2-bit field of CBD's summed bits holds a sum of two bits.
+abbrev pub digits_le2 : ℕ → Type 0
+digits_le2 x = (j : ℕ) → x / 2 ^ (2 * j) % 4 ≤ 2
