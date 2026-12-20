@@ -292,6 +292,7 @@ fn poly_element_ntt_layer_generic(pe_src: &mut PolyElement, mut k: usize, len: u
 
 fn poly_element_intt_layer_generic(pe_src: &mut PolyElement, mut k: usize, len: usize)
     requires { (2 ≤ len) × (k < 128) × ((k + 1) * len ≡ 256) × ((k + 1) % 2 ≡ 0) }
+    ensures layer { fips.NTTInv_start 256 len 0 k pe_src.old.c ≡ ((k - 1) / 2, pe_src.new.c) }
 {
     // for start in (0usize..256).step_by(2*len)
     let mut start: usize = 0;
@@ -326,6 +327,7 @@ fn poly_element_ntt_layer(pe_src: &mut PolyElement, k: usize, len: usize)
 #[inline(always)]
 fn poly_element_intt_layer(pe_src: &mut PolyElement, k: usize, len: usize)
     requires { (2 ≤ len) × (k < 128) × ((k + 1) * len ≡ 256) × ((k + 1) % 2 ≡ 0) }
+    ensures layer { fips.NTTInv_start 256 len 0 k pe_src.old.c ≡ ((k - 1) / 2, pe_src.new.c) }
 {
     poly_element_intt_layer_generic(pe_src, k, len);
 }
@@ -473,7 +475,9 @@ pub(crate) fn poly_element_ntt(pe_src: &mut PolyElement)
 const INTT_FIXUP_TIMES_RSQR: u32 = 1441;
 const INTT_FIXUP_TIMES_RSQR_TIMES_NEQ_Q_INV_MOD_R: u32 = 10079;
 
-pub(crate) fn poly_element_intt_and_mul_r(pe_src: &mut PolyElement) {
+pub(crate) fn poly_element_intt_and_mul_r(pe_src: &mut PolyElement)
+    ensures { pe_src.new.c ≡ fips.poly_scalar_mul (fips.NTTInv pe_src.old.c) specs.R }
+{
     poly_element_intt_layer(pe_src, 127, 2);
     poly_element_intt_layer(pe_src, 63, 4);
     poly_element_intt_layer(pe_src, 31, 8);

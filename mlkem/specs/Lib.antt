@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
-from Rattle.fips203.specs.Fips203 use ByteDecode, NTT_j, NTT_start, bitRev, poly_Compress, poly_Decompress, ζ_pow
+from Rattle.fips203.specs.Fips203 use
+    ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, bitRev, poly_Compress, poly_Decompress, ζ_pow
 from native.List use get_or
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
@@ -16,6 +17,10 @@ Q = 3329
 -- R · 169 ≡ 1 (mod Q), and a Montgomery product a · b · R⁻¹ is a · b · 169 mod Q.
 abbrev pub R_INV : ℕ
 R_INV = 169
+
+-- The Montgomery divisor R = 2^16.
+abbrev pub R : ℕ
+R = 65536
 
 -- MAX_COEFF_PRODUCT = (Q - 1) * (Q - 1)
 abbrev pub MAX_COEFF_PRODUCT : ℕ
@@ -117,3 +122,15 @@ block_rest n zeta len j f = NTT_j n zeta len j f
 
 unfoldable pub zeta_at : ℕ → ℕ
 zeta_at k = ζ_pow (bitRev 7 k)
+
+-- The same for Algorithm 10 (NTT⁻¹): what is left of a layer (NTTInv_start) and of a block
+-- (NTTInv_j).
+unfoldable pub ilayer_rest : ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ × List ℕ
+ilayer_rest fuel len start i f = NTTInv_start fuel len start i f
+
+unfoldable pub iblock_rest : ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+iblock_rest n zeta len j f = NTTInv_j n zeta len j f
+
+-- The elements from n on of xs are those of ys (a loop that rewrites a list in place).
+abbrev pub same_from : List ℕ → List ℕ → ℕ → Type 0
+same_from xs ys n = (j v : ℕ) → n ≤ j → get_elem? xs j ≡ Some v → get_elem? ys j ≡ Some v
