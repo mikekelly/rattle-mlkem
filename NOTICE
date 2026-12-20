@@ -1,0 +1,24 @@
+rattle-mlkem
+Copyright (c) 2026 Mike Kelly. MIT License: LICENSE
+
+It includes material from the following projects, under their own licences.
+
+Microsoft SymCrypt
+  https://github.com/microsoft/SymCrypt, branch feature/verifiedcrypto,
+  commit c2e575ace0ea4b6b7a4184c1f19b81d1d5b2b5be
+  Copyright (c) Microsoft Corporation. MIT License: third_party/symcrypt/LICENSE.txt
+  - The ML-KEM code is ported from SymCRust/src/mlkem, and keeps its structure, names and
+    comments. docs/PORTING.md lists the changes.
+  - The FIPS 203 twin transliterates SymCRust/lean/Spec/MLKEM/Spec.lean.
+
+Rattle
+  https://github.com/anthropics/rattle, commit 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  Copyright 2026 Anthropic PBC. Apache License 2.0: third_party/rattle/LICENSE.txt, with
+  Rattle's NOTICE in third_party/rattle/NOTICE.txt
+  - MODULE.bazel repeats the Rust toolchain settings of rattle/MODULE.bazel.
+  - .bazelrc repeats settings of rattle/.bazelrc, and adds a line of its own.
+
+Test vectors (testdata/SOURCES.md gives URLs, commits and hashes)
+  - testdata/acvp: NIST ACVP-Server, works of the US government.
+  - testdata/wycheproof: C2SP Wycheproof, Apache License 2.0.
+  - testdata/cctv: C2SP CCTV, CC0 1.0.
