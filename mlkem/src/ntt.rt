@@ -615,8 +615,8 @@ pub(crate) fn poly_element_decode_and_decompress(
             → pe_dst.new.c ≡ fips.ByteDecode 12 (take 384 pb_src.now)
     }
     ensures checked {
-        n_bits_per_coefficient ≡ 12 → (result ≡ types.common-Error.NoError)
-            ↔ ((i : ℕ) → i < 256 → fips.bits_value 12 0 (drop (i * 12) (fips.BytesToBits pb_src.now)) < fips.q)
+        n_bits_per_coefficient ≡ 12 → ((result ≡ types.common-Error.NoError)
+            ↔ ((i : ℕ) → i < 256 → fips.bits_value 12 0 (drop (i * 12) (fips.BytesToBits pb_src.now)) < fips.q))
     }
 {
     let mut cb_src_read: usize = 0;

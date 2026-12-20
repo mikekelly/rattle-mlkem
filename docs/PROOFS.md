@@ -1,8 +1,8 @@
 # Functional proofs: the kernels against the FIPS 203 twin
 
 `mlkem/` is proved total and safe (`docs/PORTING.md`). On top of that, the arithmetic, encoding,
-sampling and transform kernels of `mlkem/src/ntt.rt` have functional contracts that cite the FIPS 203
-twin, `fips203/specs/Fips203.antt` (imported in `ntt.rt` as `fips`), as rattle-sha3's
+sampling, transform and multiplication kernels of `mlkem/src/ntt.rt` have functional contracts that
+cite the FIPS 203 twin, `fips203/specs/Fips203.antt` (imported in `ntt.rt` as `fips`), as rattle-sha3's
 `keccak_permute` cites the FIPS 202 twin. Each is proved for every input that its `requires` admits,
 and the build checks every proof. The proofs are in `mlkem/proofs/`; `specs.X` names are in
 `mlkem/specs/Lib.antt`.
@@ -52,10 +52,18 @@ ensures decoded {
 }
 ```
 
+```
+ensures checked {
+    d ≡ 12 → ((result ≡ types.common-Error.NoError)
+        ↔ ((i : ℕ) → i < 256 → fips.bits_value 12 0 (drop (i * 12) (fips.BytesToBits pb_src.now)) < fips.q))
+}
+```
+
 The coefficients are Decompress_d(ByteDecode_d(B)) for d < 12, and ByteDecode_12(B) for d = 12 when
-the modulus check passes, where B is the first 32·d bytes of the input. (The existing contract says
-that the result is `NoError` for d < 12. When d = 12 and a 12-bit value is not below q, the function
-returns `InvalidBlob`; no clause yet says that it returns `NoError` whenever every value is below q.)
+the modulus check passes, where B is the first 32·d bytes of the input. For d = 12 the function
+returns `NoError` exactly when every 12-bit value of the input, as the twin's bits_value reads it,
+is below q: FIPS 203's modulus check (§7.2), ByteEncode₁₂(ByteDecode₁₂(B)) = B. (The existing
+contract says that the result is `NoError` for d < 12.)
 
 `load_u32_le(pb_src, offset)` gains `ensures { little_endian 4 result ≡ take 4 (drop offset pb_src.now) }`:
 it reads the four bytes at `offset`, little-endian.
@@ -135,12 +143,67 @@ How it is proved (`proofs/NttSpec.antt`, `Tables.antt`):
 - **The seven layers** chain into the twin's NTT_len (NTTInv_len) recursion
   (`NTT_len-layer`, `NTTInv_len-layer`), each layer's contract supplying the twin's next index.
 
+### Multiplication in T_q and the accumulator (Algorithms 11 and 12)
+
+```
+fn poly_element_mul_and_accumulate(pe_src1, pe_src2, pa_dst)
+    ensures product { specs.acc_adds pa_dst.old pa_dst.new (fips.MultiplyNTTs pe_src1.now.c pe_src2.now.c) }
+fn montgomery_reduce_and_add_poly_element_accumulator_to_poly_element(pa_src, pe_dst)
+    ensures added { pe_dst.new.c ≡ fips.poly_add pe_dst.old.c (fips.poly_scalar_mul pa_src.old specs.R_INV) }
+```
+
+`specs.acc_adds old new h` says that each of the 256 entries, read in ℤ_q, is the old entry plus
+h's: `get_or new k 0 % 3329 ≡ fips.add_q (get_or old k 0) (get_or h k 0)`. The accumulator's entries
+are not reduced (their bounds are the existing `acc_le` and `acc_grows`), so the contract is a
+congruence: the accumulator gains MultiplyNTTs(f̂, ĝ). The reduction then adds the accumulator,
+times R⁻¹, to the destination: dst + acc · R⁻¹ in T_q.
+
+How it is proved (`proofs/Multiply.antt`, `Tables.antt`): the odd entries gain a0·b1 + a1·b0. The
+even ones gain a0·b0 plus one Montgomery step of a1·b1 (a1·b1·R⁻¹ up to a multiple of q) times
+`ZETA_TWO_TIMES_BIT_REV_PLUS_1_TIMES_R[i]`, which is γ_i · R mod q for γ_i = ζ^(2·BitRev₇(i) + 1)
+(`gammas-table`, by computation), so a1·b1·γ_i in ℤ_q (`acc-even`). The twin's MultiplyNTTs sets
+entries 2i and 2i + 1 to BaseCaseMultiply's pair (`MultiplyNTTs-at`). In the reduction, one
+Montgomery step is multiplication by R⁻¹ mod q (`mont-step`), and the code's subtraction of 2q and
+two conditional additions of q reduce any value below 3q (`reduce3`).
+
+### Coefficient-wise arithmetic
+
+```
+fn poly_element_add_in_place(pe_src2, pe_dst)      ensures { pe_dst.new.c ≡ fips.poly_add pe_dst.old.c pe_src2.now.c }
+fn poly_element_sub_from_in_place(pe_src1, pe_dst) ensures { pe_dst.new.c ≡ fips.poly_sub pe_src1.now.c pe_dst.old.c }
+fn poly_element_mul_r(pe_src, pe_dst)               ensures { pe_dst.new.c ≡ fips.poly_scalar_mul pe_src.now.c specs.R }
+```
+
+f + g, f − g in R_q (or T_q), and f · R: `mul_r`'s Montgomery product by RSQR = R² mod q is
+multiplication by R (`proofs/Pointwise.antt`).
+
+### Vectors
+
+```
+fn vector_ntt(pv_src)
+    ensures { specs.polys pv_src.new ≡ fips.vec_NTT (specs.polys pv_src.old) }
+fn vector_intt_and_mul_r(pv_src)
+    ensures { specs.polys pv_src.new ≡ map (λ f. fips.poly_scalar_mul f specs.R) (fips.vec_NTTInv (specs.polys pv_src.old)) }
+fn vector_mul_r(pv_src, pv_dst)
+    ensures { specs.polys pv_dst.new ≡ map (λ f. fips.poly_scalar_mul f specs.R) (specs.polys pv_src.now) }
+fn vector_mont_dot_product(pv_src1, pv_src2, pe_dst, pa_tmp)
+    ensures {
+        pe_dst.new.c ≡ fips.poly_scalar_mul
+            (fips.innerProductNTT (length pv_src1.now) (specs.polys pv_src1.now) (specs.polys pv_src2.now)) specs.R_INV
+    }
+```
+
+`specs.polys` lists the coefficients of each PolyElement of a slice: the twin's PolyVector. The dot
+product is v̂ᵀ ∘ ŵ times R⁻¹ (`proofs/Vectors.antt`): its accumulator holds the sum of the first i
+products in ℤ_q, the twin's innerProductNTT after i steps (`specs.inner_prefix`, `inner-snoc`).
+
 ## Checks that the contracts can fail
 
 Each change below was planted in `mlkem/src/ntt.rt` and the build refused it; each was then
 reverted. The code changes keep the code's safety claims true (ranges, overflow, the PolyElement
-invariant) and make the functional contract false, so it is that contract that refuses them. The
-first row changes a contract instead, to show that the tactic's proof of it is not vacuous.
+invariant) and make the functional contract false, so no proof of it can exist; where a refusal is
+reported in a proof file, that proof's step no longer fits the changed code. The rows that say
+"stated with" change a contract instead, to show that its proof is not vacuous.
 
 | Planted bug | Contract it breaks | Refused at |
 |---|---|---|
@@ -157,15 +220,23 @@ first row changes a contract instead, to show that the tactic's proof of it is n
 | NTT layers 1 and 2 swapped | `poly_element_ntt` | `NttSpec.antt` |
 | INTT butterfly `mod_sub(c0, c1)` | `layer`, hence `poly_element_intt_and_mul_r` | `NttSpec.antt` |
 | INTT fixup 1442 (with its Montgomery twin 13406) | `poly_element_intt_and_mul_r` | `NttSpec.antt` |
+| d = 12 modulus check `coefficient >= Q - 1` | `checked` | the default tactic: goal false |
+| `checked` stated with 3330 for q | `checked` | the default tactic: goal false |
+| base multiplication `a1b0 = a1 * b1` | `product` | `Multiply.antt` |
+| `ZETA_TWO_TIMES_BIT_REV_PLUS_1_TIMES_R[1]` = 1104 for 1103 | `product` | `Tables.antt` (the table check) |
+| the reduction drops the destination (`c = a`) | `added` | `Multiply.antt` |
+| `added` stated with 170 for R⁻¹ | `added` | `Multiply.antt` |
+| `sub_from_in_place` computes dst − src1 | `poly_element_sub_from_in_place` | `Pointwise.antt` |
+| RSQR 1354 (with its Montgomery twin 48310) | `poly_element_mul_r` | `Pointwise.antt` |
+| `vector_ntt` starts at polynomial 1 | `vector_ntt` | the loop's initial invariant |
+| the dot product multiplies v1[i] by v1[i] | `vector_mont_dot_product` | `Vectors.antt` |
 
 ## Not yet proved
 
-- `poly_element_mul_and_accumulate` against MultiplyNTTs and BaseCaseMultiply (Algorithms 11 and 12),
-  `montgomery_reduce_and_add_poly_element_accumulator_to_poly_element`, and the vector and matrix
-  functions built on them; `poly_element_mul_r`, `poly_element_add_in_place` and
-  `poly_element_sub_from_in_place`.
-- SampleNTT (`poly_element_sample_ntt_from_shake128`), which is `#[partial]`.
-- That `poly_element_decode_and_decompress` returns `NoError` for d = 12 whenever every 12-bit value
-  is below q (FIPS 203's modulus check, §7.2).
+- `matrix_vector_mont_mul_and_add` against the twin's MulVectorNTT (Â ∘ v̂), with the code's flat
+  matrix read as the twin's rows, and `matrix_transpose`; `vector_compress_and_encode` and
+  `vector_decode_and_decompress` against vec_ByteEncode and vec_ByteDecode. The polynomial-level
+  contracts that these would compose are all proved.
+- SampleNTT (`poly_element_sample_ntt_from_shake128`), which is `#[partial]`, and the hashing calls.
 - Everything above these kernels: key generation, encapsulation and decapsulation against the twin's
   K-PKE and ML-KEM algorithms.
