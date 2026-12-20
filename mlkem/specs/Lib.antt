@@ -148,7 +148,8 @@ acc_adds old new h = (k : ℕ) → k < 256 → get_or new k 0 % 3329 ≡ add_q (
 abbrev pub acc_adds_below : List ℕ → List ℕ → List ℕ → ℕ → Type 0
 acc_adds_below old new h n = (k : ℕ) → k < n → get_or new k 0 % 3329 ≡ add_q (get_or old k 0) (get_or h k 0)
 
--- γ_i = ζ^(2·BitRev₇(i) + 1), the twin's factor in BaseCaseMultiply (Algorithm 11), shut.
+-- γ_i = ζ^(2·BitRev₇(i) + 1), the twin's factor in MultiplyNTTs (Algorithm 11), which passes it
+-- to BaseCaseMultiply (Algorithm 12), shut.
 unfoldable pub gamma_at : ℕ → ℕ
 gamma_at i = ζ_pow (2 * bitRev 7 i + 1)
 

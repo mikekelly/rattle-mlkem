@@ -21,10 +21,13 @@ returns false if `dk` fails the hash check (§7.3), and also, like SymCrypt, if 
 203's checks; otherwise it returns true, with implicit rejection on a bad ciphertext (so true
 does not mean that the ciphertext was genuine).
 
-These are deterministic primitives. A production integration must supply fresh randomness
-from an approved generator, keep the deterministic interfaces away from untrusted callers,
-and destroy intermediate values (FIPS 203 §3.3). This repository does not establish FIPS
-module compliance or validation.
+These are deterministic primitives: FIPS 203's internal interfaces, with the input checks of
+§7. FIPS 203 §3.3 puts the generation of randomness inside the cryptographic module, and says
+that applications should not use the internal interfaces directly except for testing; it
+also requires intermediate values to be destroyed. So this library is a component for
+building a module (which must draw fresh randomness from an approved generator and wipe
+intermediates), not a module itself. This repository does not establish FIPS module
+compliance or validation.
 
 ## What is proved, and what is only tested
 
@@ -46,8 +49,8 @@ run; what it prints is checked by the tests.
 | The driver's MIR meets the contract of every call it makes into `mlkem`, `sha3` and `keccak`, and every run of its executable, which refines that MIR, has no undefined behavior, for any input | **Proved**: the driver's verdict | `cli/` |
 | The twin (FIPS 203 in AnTT, transliterated from SymCrypt's Lean spec) gives the published answers in 170 theorems: intermediate and whole-function values (KeyGen, Encaps, Decaps) from NIST ACVP (ML-KEM-768 and ML-KEM-1024), C2SP CCTV and Wycheproof, plus a few internal checks. Several theorems can come from one vector; [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) lists them | **Proved**, by `refl` (whole functions by joining proved pieces), under AnTT's default step limit | `fips203/kats/` |
 | The twin's BitsToBytes and BytesToBits equal those of rattle-sha3's FIPS 202 twin on every input | **Proved** | `fips203/specs/Conversions.antt` |
-| The twin says what FIPS 203 says, for inputs of the right sizes. Its SampleNTT stops after 2^64 steps, where FIPS 203's loop has no bound; no input is known to come near it | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |
-| The arithmetic, sampling and encoding kernels (every function of `mlkem/src/ntt.rt` but SampleNTT) compute the twin's functions: `mod_reduce`, `mod_add`, `mod_sub`, and `mont_mul` (with R⁻¹ = 169, for R = 2^16); compress-and-encode is ByteEncode_d ∘ Compress_d (ByteEncode₁₂ for d = 12); decode-and-decompress is Decompress_d ∘ ByteDecode_d, and for d = 12 it reports an error exactly when FIPS 203's modulus check fails; the binomial sampler is SamplePolyCBD; the NTT is exactly the twin's NTT, and the inverse NTT is NTT⁻¹ times R; multiply-and-accumulate adds MultiplyNTTs (mod q, to an unreduced accumulator); and the vector and matrix functions are the twin's vector NTT, inner product, matrix–vector product (times R⁻¹), transpose, and vector encodings | **Proved**: contracts in `mlkem/src/ntt.rt` cite the twin. [docs/PROOFS.md](docs/PROOFS.md) lists each, with what it means in FIPS 203's terms | `mlkem/src/ntt.rt`, `mlkem/proofs/` |
+| The twin says what FIPS 203 says, given inputs of the right sizes, byte-valued randomness, and SampleNTT finishing within 2^64 steps. FIPS 203's loop has no bound; the twin's stops there and returns the polynomial as it stands, where FIPS 203's Appendix B would have a bounded implementation fail. No input is known to come near it: the known answers need at most 171 of its steps | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |
+| The arithmetic, transform, multiplication, binomial-sampling, codec and linear-algebra kernels of `mlkem/src/ntt.rt` (28 functions, and the 32-bit load helper) compute the twin's functions; SampleNTT, its 16-bit load helper and the constructor of the temporaries have no functional contract: `mod_reduce`, `mod_add`, `mod_sub`, and `mont_mul` (with R⁻¹ = 169, for R = 2^16); compress-and-encode is ByteEncode_d ∘ Compress_d (ByteEncode₁₂ for d = 12); decode-and-decompress is Decompress_d ∘ ByteDecode_d, and for d = 12 it reports an error exactly when some 12-bit value of the input is not below q (that is FIPS 203's modulus check, ByteEncode₁₂(ByteDecode₁₂(B)) = B, by an equivalence that is argued in [docs/PROOFS.md](docs/PROOFS.md) and checked over all 4,096 values, but not proved here); the binomial sampler is SamplePolyCBD; the NTT is exactly the twin's NTT, and the inverse NTT is NTT⁻¹ times R; multiply-and-accumulate adds MultiplyNTTs (mod q, to an unreduced accumulator); and the vector and matrix functions are the twin's vector NTT, inner product, matrix–vector product (times R⁻¹), transpose, and vector encodings | **Proved**: contracts in `mlkem/src/ntt.rt` cite the twin. [docs/PROOFS.md](docs/PROOFS.md) lists each, with what it means in FIPS 203's terms | `mlkem/src/ntt.rt`, `mlkem/proofs/` |
 | Key generation, encapsulation and decapsulation give FIPS 203's outputs, and so do SampleNTT and the SHAKE wrappers that they use | **Tested only**: these have no functional contract yet (the kernels that they are built from do) | `tests/` |
 
 ## The tests
@@ -75,10 +78,11 @@ the code also reproduces CCTV's hashes (see [docs/PORTING.md](docs/PORTING.md)).
 **Planted bugs.** By hand during development (the patches are not in this repository):
 dropping the mask in `mod_reduce`, an off-by-one loop bound in compress-and-encode, one
 Montgomery twiddle constant changed by 1, a wrong source step in the binomial sampler, and the
-driver without its even-length check on hex each failed the build. Twenty-two bugs that keep
+driver without its even-length check on hex each failed the build. Twenty-six bugs that keep
 the code memory-safe but break a functional contract (compress without its rounding, a swapped
 NTT butterfly, NTT layers in the wrong order, a wrong γ table entry, the matrix read as (j, i),
-and others) each failed the build, and so did contracts stated with 170 for R⁻¹ or 3330 for q
+and others) each failed the build, and so did four contracts restated wrongly (170 for R⁻¹
+twice, 3330 for q, and the transpose without the transpose)
 ([docs/PROOFS.md](docs/PROOFS.md) has the table). Eighteen bugs planted in
 the twin (a wrong ζ, Compress rounding down, swapped matrix indices, a missing domain
 separator, swapped Decaps branches, and others) each failed its known answers;

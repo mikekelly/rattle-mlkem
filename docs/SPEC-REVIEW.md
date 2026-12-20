@@ -34,7 +34,8 @@ function too costly for one `refl`, by joining such theorems (below).
 CCTV's intermediate values target FIPS 203 ipd (with the Â fix that its README describes): its
 ρ and σ are G(d), where FIPS 203 has G(d ‖ k). So the CCTV theorem on G states G(d), no theorem
 runs CCTV's d through K-PKE.KeyGen, and the domain separation is checked on ACVP's vectors,
-which follow FIPS 203. Every later CCTV value is the same in both. (CCTV's file also labels ek
+which follow FIPS 203. Given the same ρ and σ, every later CCTV value is the same in both (from
+the same d, the final standard's ρ and σ, and so everything after them, differ). (CCTV's file also labels ek
 `dkPKE` a second time; the generator reads it as ek, and checks that it is.)
 
 **Whole functions, joined.** A whole K-PKE.KeyGen or K-PKE.Encrypt runs k² SampleNTTs of some

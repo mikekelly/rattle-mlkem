@@ -22,6 +22,9 @@ Sources (testdata/SOURCES.md has commits and hashes):
   ACVP key, with one coefficient set to 3328 (accepted) or 3329 (rejected), and the embedded
   H(ek) recomputed so that only that check can reject them.
 
+In Wycheproof's decapsulation tests, which give a seed, the dk is the driver's own from that
+seed (Wycheproof gives no dk there); the test checks the published ek, and then decapsulation.
+
 Results count driver checks: one request and its answer. A source vector can give more than
 one check (key generation and decapsulation, for example).
 

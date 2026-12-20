@@ -28,8 +28,8 @@ Here is what changed, and why.
 | `Key` keeps a_transpose, t and s in one array `data: [PolyElement; 24]`, with `n_rows: usize`, and lends its parts through `a_transpose()`, `t_mut()`, `ats_mut()`, `t_encoded_t_mut()` and the like | Three fields, `a_transpose: [PolyElement; 16]`, `t: [PolyElement; 4]` and `s: [PolyElement; 4]`, still sized for `MATRIX_MAX_NROWS`; callers write `&mut key.t[0..n_rows]` for `key.t_mut()` | A method that returns a `&mut` part of `self` needs a contract that relates `self.new` to the borrow it returns. Borrows of disjoint fields need none, and `ats_mut` and `t_encoded_t_mut` existed only to split borrows. `n_rows: usize` duplicated `params.n_rows` and only served the accessors. |
 | `Key` has no invariant | `ghost valid: { specs.valid_params params }`: 2 ≤ k ≤ 4, η1 = η2 = 2, 0 < d_u, d_v < 12, and the ciphertext fits `SIZEOF_MAX_CIPHERTEXT` | The bounds that the code's indexing rests on. SymCrypt gets them from always building `params` from its constants; here every `Key` carries them. |
 | `algorithm_info` field, `wipe_private_state` | Not ported | Unused in the code that is ported (the FFI calls `wipe_private_state`). |
-| `try_new_box_default` for `Key`, `InternalComputationTemporaries` and `DecapsulateTemps`, and `Error::MemoryAllocationFailure` | Values on the stack: `key_allocate` returns a `Key`, `InternalComputationTemporaries::new()` | Every size is fixed, so no allocation is needed and nothing can fail. The largest frame, in decapsulation, is under 40 KB. |
-| `debug_assert!(…)` | A `requires`, an `ensures`, a loop invariant in `proofs/Invariants.antt`, or a `prove!` in the body, proved for every build | A Rattle assertion is a proof goal. Asserts on a function's inputs are `requires`; asserts within a body are `prove!` statements with the same claim; `debug_assert!(c < Q)` on a coefficient is the `PolyElement` invariant (and the `requires` of `mod_add`, `mod_sub` and `mont_mul`, at each use). |
+| `try_new_box_default` for `Key`, `InternalComputationTemporaries` and `DecapsulateTemps`, and `Error::MemoryAllocationFailure` | Values on the stack: `key_allocate` returns a `Key`, `InternalComputationTemporaries::new()` | Every size is fixed, so no heap allocation is needed and allocation can't fail (a run can still abort if it runs out of stack, as Rattle allows at any call). The largest frame, in decapsulation, is under 40 KB. |
+| `debug_assert!(…)` | A `requires`, an `ensures`, a loop invariant in `proofs/Invariants.antt`, or a `prove!` in the body, proved for every build (two are weaker here: see the notes below the table) | A Rattle assertion is a proof goal. Asserts on a function's inputs are `requires`; asserts within a body are `prove!` statements with the same claim; `debug_assert!(c < Q)` on a coefficient is the `PolyElement` invariant (and the `requires` of `mod_add`, `mod_sub` and `mont_mul`, at each use). |
 | `assert_eq!(pv_src2.len(), n_rows)` and the like; `const_time_slices_equal`'s `assert_eq!` on lengths | `requires` | Proved at every call instead of checked at run time. `encapsulate_internal`'s `assert!(n_rows >= 2 && n_rows <= 4)` is kept as code, and proved never to fire. |
 | `for start in (0usize..256).step_by(2*len)` | `while start < 256 { …; start += 2*len }` | Iterator adapters are hard to prove things about. |
 | `for c in pe.iter()`, `iter_mut()`, `iter().enumerate()` | Loops over indices | The same reason; the comments keep SymCrypt's form. |
@@ -79,7 +79,10 @@ Each is what every caller passes, and each is proved at every call.
   functions that take `&mut Key` keep its parameters and `has_private_key`. These let `decapsulate` prove SymCrypt's `debug_assert!(sc_error ==
   Error::NoError)` after re-encapsulation, and `generate_*` prove its calls succeed.
 - `MlKemHashState`'s methods state which algorithm the state has, so that SymCrypt's asserts on
-  `get_alg()` are the `requires` of `extract` and of SampleNTT.
+  `get_alg()` become `requires`: SampleNTT requires SHAKE128, but `extract` requires only
+  SHAKE128 or SHAKE256, where SymCrypt asserts SHAKE256 at its five PRF calls (the callers do
+  set SHAKE256). And `valid_params` bounds the parameters rather than naming the two supported
+  sets, where SymCrypt checks ciphertext sizes against each set.
 
 ### Functional contracts
 

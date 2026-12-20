@@ -1,7 +1,10 @@
 # Functional proofs: the kernels against the FIPS 203 twin
 
-`mlkem/` is proved total and safe (`docs/PORTING.md`). On top of that, the arithmetic, encoding,
-sampling, transform and multiplication kernels of `mlkem/src/ntt.rt` have functional contracts that
+`mlkem/` is proved safe (`docs/PORTING.md`): no panic, every index in bounds, no overflow. Every
+function except SampleNTT and its callers is also proved total; those are `#[partial]`, so their
+termination is not proved. On top of that, the arithmetic, encoding, binomial-sampling,
+transform, multiplication and linear-algebra kernels of `mlkem/src/ntt.rt` (28 functions, and the
+32-bit load helper, whose contract cites Rattle's `little_endian`) have functional contracts that
 cite the FIPS 203 twin, `fips203/specs/Fips203.antt` (imported in `ntt.rt` as `fips`), as rattle-sha3's
 `keccak_permute` cites the FIPS 202 twin. Each is proved for every input that its `requires` admits,
 and the build checks every proof. The proofs are in `mlkem/proofs/`; `specs.X` names are in
@@ -118,7 +121,7 @@ pub(crate) fn poly_element_intt_and_mul_r(pe_src)
 
 A layer of the code with twiddle index k and block length len does what the twin's NTT_start
 (NTTInv_start) does for that len from index k: the same coefficients, and the twin's next index,
-2k (or (k − 1)/2). `poly_element_ntt` is exactly NTT(f̂): the twiddle tables hold ζ^BitRev₇(k) · R
+2k (or (k − 1)/2). `poly_element_ntt` is exactly f̂ = NTT(f): the twiddle tables hold ζ^BitRev₇(k) · R
 mod q, and Montgomery multiplication divides by R, so no Montgomery factor is left.
 `poly_element_intt_and_mul_r` is NTT⁻¹(f̂) · R, as its name says: its fixup multiplies by
 1441 = 3303 · R² mod q with a Montgomery product, which is multiplication by 3303 · R (`fixup-eq`).
@@ -232,6 +235,17 @@ where each entry now comes from (`specs.swap_idx`); entry (r, c) of the row-by-r
 r·n + c and nowhere else (`idx-inj`), so each swap moves exactly the pair it names. For these,
 `poly_element_mul_and_accumulate_aux` states which matrix entry it multiplies, and
 `wipe_slice_u16` that it keeps the slice's length.
+
+
+### What the modulus-check contract states
+
+The d = 12 decoders' `checked` clauses say that decoding succeeds exactly when every 12-bit value
+read from the input is below q. FIPS 203 §7.2 states the modulus check as
+ByteEncode₁₂(ByteDecode₁₂(B)) = B, which is how the twin's `Encaps_KeyCheck` is written. The two
+agree on inputs of the right length: ByteDecode₁₂ reduces each 12-bit value mod q, so re-encoding
+gives the same 12 bits back exactly when the value was already below q; the scalar fact was
+checked for all 4,096 12-bit values. No theorem here connects the two formulations, so what is
+proved is the first one.
 
 ## Checks that the contracts can fail
 

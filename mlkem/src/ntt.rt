@@ -124,7 +124,7 @@ const NEG_Q_INV_MOD_R: u32 = 3327;
 
 // Rsqr = R^2 = (1<<32) mod Q
 const RSQR: u32 = 1353;
-// RsqrTimesNegQInvModR = R^2 = ((1<<32) mod Q) * -Q^(-1) mod R
+// RsqrTimesNegQInvModR = ((1<<32) mod Q) * -Q^(-1) mod R
 const RSQR_TIMES_NEG_Q_INV_MOD_R: u32 = 44983;
 
 //
@@ -653,7 +653,7 @@ pub(crate) fn poly_element_decode_and_decompress(
 
         // decompress the coefficient
         // when n_bits_per_coefficient < 12 we decompress per Decompress_d of FIPS 203 (§4.2.1)
-        // otherwise we perform input validation per 203 6.2 Input validation 2 (Modulus check)
+        // otherwise we perform input validation per FIPS 203 §7.2 (the modulus check)
         if n_bits_per_coefficient < 12
         {
             // Multiply by Q / 2^(n_bits_per_coefficient-1) by multiplying by constant and shifting right
@@ -671,12 +671,11 @@ pub(crate) fn poly_element_decode_and_decompress(
         }
         else if coefficient >= Q
         {
-            // input validation failure - this can happen with a malformed or corrupt encapsulation
-            // or decapsulation key, but this validation failure only triggers on public data; we
-            // do not need to be constant time
-            // Note (port): when decoding a decapsulation key's s, the data is secret, so this
-            // early return can reveal where a malformed key's first bad coefficient is. Inherited
-            // from SymCrypt; see docs/PORTING.md and the README.
+            // Input validation failure: a malformed or corrupt encapsulation or decapsulation key.
+            // SymCrypt's comment here says that "this validation failure only triggers on public
+            // data; we do not need to be constant time". Note (port): when decoding a
+            // decapsulation key's s, the data is secret, so this early return can reveal where a
+            // malformed key's first bad coefficient is. See docs/PORTING.md and the README.
             return Error::InvalidBlob;
         }
 
