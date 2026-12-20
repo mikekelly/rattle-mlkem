@@ -5,7 +5,8 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
 from Rattle.fips203.specs.Fips203 use
-    ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, add_q, bitRev, poly_Compress, poly_Decompress, ζ_pow
+    ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, add_q, bitRev, innerProductNTT_i, poly_Compress,
+    poly_Decompress, poly_zero, ζ_pow
 from native.List use get_or
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
 from std.List use map
@@ -160,3 +161,7 @@ abbrev pub vec_mapped : (List ℕ → List ℕ) → List PolyElementValue → Li
 vec_mapped F src old cur i = (length cur ≡ length old)
   × ((j : ℕ) → j < i → get_or (polys cur) j [] ≡ F (get_or (polys src) j []))
   × ((j : ℕ) → i ≤ j → get_or (polys cur) j [] ≡ get_or (polys old) j [])
+
+-- v̂ᵀ ∘ ŵ over the first n polynomials: the twin's innerProductNTT after n steps, shut.
+unfoldable pub inner_prefix : ℕ → List (List ℕ) → List (List ℕ) → List ℕ
+inner_prefix n v w = innerProductNTT_i n 0 v w poly_zero

@@ -14,7 +14,8 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
 from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
-    layer_rest, reduced, reduced_below, same_from, vec_mapped, zero_below, zeta_at
+    inner_prefix, layer_rest, polys, reduced, reduced_below, same_from, vec_mapped, zero_below, zeta_at
+from native.List use get_or
 from Rattle.fips203.specs.Fips203 use MultiplyNTTs, NTT, NTTInv, mul_q, poly_add, poly_scalar_mul, poly_sub
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count, bits_value
@@ -169,7 +170,9 @@ ntt-matrix_vector_mont_mul_and_add = record {
 
 abbrev pub ntt-vector_mont_dot_product {𝓁} : ntt-vector_mont_dot_product-given {𝓁, _}
 ntt-vector_mont_dot_product = record {
-  loop-i = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old now.i;
+  loop-i = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old now.i
+    × ((k : ℕ) → k < 256 → get_or now.pa_tmp.old k 0 % 3329
+        ≡ get_or (inner_prefix now.i (polys now.pv_src1.now) (polys now.pv_src2.now)) k 0);
 }
 
 -- The coefficients before i are accepted samples; the buffer is read three bytes at a time.

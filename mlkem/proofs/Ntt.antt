@@ -53,7 +53,6 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved-goal,
     ntt-poly_element_decode_and_decompress-overflow_mul-coefficient-goal,
     ntt-matrix_vector_mont_mul_and_add-loop-j-preserved-goal,
-    ntt-vector_mont_dot_product-loop-i-preserved-goal,
     ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal,
     ntt-poly_element_sample_cbd_from_bytes-prove-goal,
     ntt-poly_element_compress_and_encode-copy_from_slice-allowed-goal
@@ -328,17 +327,6 @@ ntt-matrix_vector_mont_mul_and_add-loop-j-preserved known =
     known.poly_element_mul_and_accumulate_aux.ensures.value (omega (inv.0, new_len)) in
   let next : (known.loop-j.j + 1) % address_space known.target ≡ known.loop-j.j + 1 =
     rw known.wide_words.address_space (omega (known.loop-j-test.is, known.n_rows.range, known.wide_words.address_space)) in
-  (new_len, rw next grown)
-
-pub ntt-vector_mont_dot_product-loop-i-preserved {𝓁} : ntt-vector_mont_dot_product-loop-i-preserved-goal {𝓁}
-ntt-vector_mont_dot_product-loop-i-preserved known =
-  let inv = known.loop-i.invariant in
-  let new = known.borrow-poly_element_mul_and_accumulate.new in
-  let new_len : length new ≡ 256 = known.ranges-returned-pa_tmp-2.pa_tmp-length in
-  let grown = acc_le-grow known.loop-i.pa_tmp new known.loop-i.i inv.1
-    known.poly_element_mul_and_accumulate.ensures.value (omega (inv.0, new_len)) in
-  let next : (known.loop-i.i + 1) % address_space known.target ≡ known.loop-i.i + 1 =
-    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range, known.wide_words.address_space)) in
   (new_len, rw next grown)
 
 pub ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst {𝓁} :

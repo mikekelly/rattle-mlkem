@@ -14,13 +14,22 @@ from native.List use ext_get_or, get_elem?, get_or, get_or-map_of_lt, get_or-set
 from std.List use map, map-map
 from std.Path use ap, subst, sym, ◌∙◌
 from RattleLanguage.Target use address_space
-from Rattle.fips203.specs.Fips203 use NTT, NTTInv, poly_scalar_mul
+from Rattle.fips203.specs.Fips203 use
+    BaseCaseMultiply, MultiplyNTTs, MultiplyNTTs_i, NTT, NTTInv, add_q, bitRev, innerProductNTT, innerProductNTT_i, mul_q,
+    poly_add, poly_scalar_mul, poly_zero, vec_at, zip_with, ζ_pow
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
-from Rattle.mlkem.specs use polys, vec_mapped
+from Rattle.mlkem.specs use acc_le, all_zero, inner_prefix, polys, vec_mapped
+from Rattle.mlkem.crate.proofs.Lemmas use acc_le-grow, acc_le-of-all_zero
+from Rattle.mlkem.crate.proofs.Multiply use zip_with-at, zip_with-length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from native.List use get_or-replicate, length-replicate, replicate
+from Rattle.mlkem.crate.proofs.Encoding use get_or-of-at
 from Rattle.mlkem.crate.needs use
     ntt-vector_ntt-loop-i-preserved-goal, ntt-vector_ntt-returns-goal,
     ntt-vector_intt_and_mul_r-loop-i-preserved-goal, ntt-vector_intt_and_mul_r-returns-goal,
-    ntt-vector_mul_r-loop-i-preserved-goal, ntt-vector_mul_r-returns-goal
+    ntt-vector_mul_r-loop-i-preserved-goal, ntt-vector_mul_r-returns-goal,
+    ntt-vector_mont_dot_product-loop-i-init-goal, ntt-vector_mont_dot_product-loop-i-preserved-goal,
+    ntt-vector_mont_dot_product-returns-goal
 
 pub polys-at : (cur : List PolyElementValue) (i : ℕ) (e : PolyElementValue) → get_elem? cur i ≡ Some e
   → get_or (polys cur) i [] ≡ e.c
@@ -120,3 +129,120 @@ ntt-vector_mul_r-returns known =
   ap polys known.end-pv_dst
     ∙ vec_mapped-done F known.args.pv_src.now known.args.pv_dst.old known.loop-i.pv_dst known.loop-i.i known.loop-i.invariant
         (sym known.requires.unnamed-2) (omega (known.loop-i-test.is, known.len-n_rows.ensures.value, known.requires.unnamed-2))
+
+-- vector_mont_dot_product against the twin's innerProductNTT (v̂ᵀ ∘ ŵ), times R⁻¹: the accumulator
+-- holds the first i products' sum in ℤ_q, and the final reduction multiplies it by R⁻¹.
+
+pub Mi-length : (n i : ℕ) (f g h : List ℕ) → length (MultiplyNTTs_i n i f g h) ≡ length h
+Mi-length zero i f g h = refl
+Mi-length (suc n) i f g h =
+  let c = BaseCaseMultiply (get_or f (2 * i) 0) (get_or f (2 * i + 1) 0) (get_or g (2 * i) 0)
+            (get_or g (2 * i + 1) 0) (ζ_pow (2 * bitRev 7 i + 1)) in
+  let h1 = set h (2 * i) c.0 in
+  Mi-length n (suc i) f g (set h1 (2 * i + 1) c.1) ∙ length-set h1 (2 * i + 1) c.1 ∙ length-set h (2 * i) c.0
+
+pub MultiplyNTTs-length : (f g : List ℕ) → length (MultiplyNTTs f g) ≡ 256
+unfolding MultiplyNTTs
+MultiplyNTTs-length f g = Mi-length 128 0 f g poly_zero ∙ length-replicate {A = ℕ} 256 0
+
+-- innerProductNTT_i, one product at a time from the end.
+pub inner-snoc : (n s : ℕ) (v w : List (List ℕ)) (a : List ℕ)
+  → innerProductNTT_i (suc n) s v w a ≡ poly_add (innerProductNTT_i n s v w a) (MultiplyNTTs (vec_at v (s + n)) (vec_at w (s + n)))
+inner-snoc zero s v w a =
+  let e : s ≡ s + 0 = omega in
+  ap (λ t. poly_add a (MultiplyNTTs (vec_at v t) (vec_at w t))) e
+inner-snoc (suc n) s v w a =
+  let e : suc s + n ≡ s + suc n = omega in
+  inner-snoc n (suc s) v w (poly_add a (MultiplyNTTs (vec_at v s) (vec_at w s)))
+    ∙ ap (λ t. poly_add (innerProductNTT_i n (suc s) v w (poly_add a (MultiplyNTTs (vec_at v s) (vec_at w s))))
+        (MultiplyNTTs (vec_at v t) (vec_at w t))) e
+
+pub inner-length : (n s : ℕ) (v w : List (List ℕ)) (a : List ℕ) → length a ≡ 256 → length (innerProductNTT_i n s v w a) ≡ 256
+inner-length zero s v w a la = la
+inner-length (suc n) s v w a la =
+  let M = MultiplyNTTs (vec_at v s) (vec_at w s) in
+  inner-length n (suc s) v w (poly_add a M) (zip_with-length add_q a M (la ∙ sym (MultiplyNTTs-length (vec_at v s) (vec_at w s))) ∙ la)
+
+pub prefix-at : (i : ℕ) (v w : List (List ℕ)) (k : ℕ) → k < 256
+  → get_or (inner_prefix (i + 1) v w) k 0 ≡ add_q (get_or (inner_prefix i v w) k 0) (get_or (MultiplyNTTs (vec_at v i) (vec_at w i)) k 0)
+unfolding inner_prefix
+prefix-at i v w k lt =
+  let P = innerProductNTT_i i 0 v w poly_zero in
+  let e : i + 1 ≡ suc i = omega in
+  let z : 0 + i ≡ i = omega in
+  let lP : length P ≡ 256 = inner-length i 0 v w poly_zero (length-replicate {A = ℕ} 256 0) in
+  ap (λ n. get_or (innerProductNTT_i n 0 v w poly_zero) k 0) e
+    ∙ ap (λ l. get_or l k 0) (inner-snoc i 0 v w poly_zero)
+    ∙ ap (λ t. get_or (poly_add P (MultiplyNTTs (vec_at v t) (vec_at w t))) k 0) z
+    ∙ zip_with-at add_q P (MultiplyNTTs (vec_at v i) (vec_at w i)) k (omega (lt, lP))
+        (omega (lt, MultiplyNTTs-length (vec_at v i) (vec_at w i)))
+
+pub zero-at : (xs : List ℕ) (k : ℕ) → all_zero xs → k < length xs → get_or xs k 0 ≡ 0
+zero-at xs k zeros lt = let there = has_some xs k lt in get_or-of-at xs k there.0 there.1 ∙ zeros k there.0 there.1
+
+pub ntt-vector_mont_dot_product-loop-i-init {𝓁} : ntt-vector_mont_dot_product-loop-i-init-goal {𝓁}
+unfolding inner_prefix
+ntt-vector_mont_dot_product-loop-i-init known =
+  let tmp = known.borrow-wipe_slice_u32.new in
+  let zeros = known.wipe_slice_u32.ensures.value in
+  let len : length tmp ≡ 256 = known.ranges-returned-pa_tmp.pa_tmp-length in
+  ( len
+  , acc_le-of-all_zero tmp zeros
+  , λ k lt. rw (zero-at tmp k zeros (omega (lt, len)), get_or-replicate {A = ℕ} 0 0 256 lt) refl
+  )
+
+pub ntt-vector_mont_dot_product-loop-i-preserved {𝓁} : ntt-vector_mont_dot_product-loop-i-preserved-goal {𝓁}
+ntt-vector_mont_dot_product-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let V = polys known.args.pv_src1.now in
+  let W = polys known.args.pv_src2.now in
+  let new = known.borrow-poly_element_mul_and_accumulate.new in
+  let new_len : length new ≡ 256 = known.ranges-returned-pa_tmp-2.pa_tmp-length in
+  let grown = acc_le-grow known.loop-i.pa_tmp new i inv.1
+    known.poly_element_mul_and_accumulate.ensures.value (omega (inv.0, new_len)) in
+  let e1 : get_or V i [] ≡ known.element-pv_src1.value.c = polys-at known.args.pv_src1.now i _ known.element-pv_src1.is in
+  let e2 : get_or W i [] ≡ known.element-pv_src2.value.c = polys-at known.args.pv_src2.now i _ known.element-pv_src2.is in
+  let M_is : MultiplyNTTs known.element-pv_src1.value.c known.element-pv_src2.value.c ≡ MultiplyNTTs (vec_at V i) (vec_at W i) =
+    ap (λ f. MultiplyNTTs f known.element-pv_src2.value.c) (sym e1) ∙ ap (MultiplyNTTs (vec_at V i)) (sym e2) in
+  let sums : (k : ℕ) → k < 256 → get_or new k 0 % 3329 ≡ get_or (inner_prefix (i + 1) V W) k 0 =
+    λ k lt.
+      let before : get_or known.loop-i.pa_tmp k 0 % 3329 ≡ get_or (inner_prefix i V W) k 0 = inv.2 k lt in
+      let Mk = get_or (MultiplyNTTs known.element-pv_src1.value.c known.element-pv_src2.value.c) k 0 in
+      let added : get_or new k 0 % 3329 ≡ add_q (get_or known.loop-i.pa_tmp k 0) Mk =
+        known.poly_element_mul_and_accumulate.ensures.product k lt in
+      let same : add_q (get_or known.loop-i.pa_tmp k 0) Mk ≡ add_q (get_or (inner_prefix i V W) k 0) Mk = omega before in
+      added ∙ same ∙ ap (λ m. add_q (get_or (inner_prefix i V W) k 0) (get_or m k 0)) M_is ∙ sym (prefix-at i V W k lt) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range, known.wide_words.address_space)) in
+  rw next (new_len, grown, sums)
+
+pub ntt-vector_mont_dot_product-returns {𝓁} : ntt-vector_mont_dot_product-returns-goal {𝓁}
+unfolding inner_prefix
+ntt-vector_mont_dot_product-returns known =
+  let inv = known.loop-i.invariant in
+  let n = length known.args.pv_src1.now in
+  let V = polys known.args.pv_src1.now in
+  let W = polys known.args.pv_src2.now in
+  let tmp = known.loop-i.pa_tmp in
+  let Z = known.borrow-wipe_slice_u16.new in
+  let G : ℕ → ℕ = λ v. mul_q v 169 in
+  let P = innerProductNTT_i n 0 V W poly_zero in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
+  let sums : (k : ℕ) → k < 256 → get_or tmp k 0 % 3329 ≡ get_or P k 0 =
+    λ k lt. subst (λ m. get_or tmp k 0 % 3329 ≡ get_or (innerProductNTT_i m 0 V W poly_zero) k 0) all_i (inv.2 k lt) in
+  let lZ : length Z ≡ 256 = known.ranges-returned-pe_dst-c.pe_dst-c-length in
+  let lT : length (map G tmp) ≡ 256 = length-map tmp G ∙ inv.0 in
+  let lP : length P ≡ 256 = inner-length n 0 V W poly_zero (length-replicate {A = ℕ} 256 0) in
+  let lL : length (poly_add Z (map G tmp)) ≡ 256 = zip_with-length add_q Z (map G tmp) (lZ ∙ sym lT) ∙ lZ in
+  let lR : length (map G P) ≡ 256 = length-map P G ∙ lP in
+  let each : (k : ℕ) → k < length (poly_add Z (map G tmp)) → get_or (poly_add Z (map G tmp)) k 0 ≡ get_or (map G P) k 0 =
+    λ k lt.
+      let lt2 : k < 256 = omega (lt, lL) in
+      zip_with-at add_q Z (map G tmp) k (omega (lt2, lZ)) (omega (lt2, lT))
+        ∙ ap (λ z. add_q z (get_or (map G tmp) k 0)) (zero-at Z k known.wipe_slice_u16.ensures.value (omega (lt2, lZ)))
+        ∙ ap (add_q 0) (get_or-map_of_lt tmp 0 0 k G (omega (lt2, inv.0)))
+        ∙ omega (sums k lt2)
+        ∙ sym (get_or-map_of_lt P 0 0 k G (omega (lt2, lP))) in
+  ap (λ q. q.c) known.end-pe_dst ∙ known.montgomery_reduce_and_add_poly_element_accumulator_to_poly_element.ensures.added
+    ∙ ext_get_or 0 (poly_add Z (map G tmp)) (map G P) (lL ∙ sym lR) each

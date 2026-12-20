@@ -830,6 +830,10 @@ pub(crate) fn vector_mont_dot_product(
 )
     requires { (0 < length pv_src1.now) × (length pv_src1.now ≤ 4) }
     requires { length pv_src2.now ≡ length pv_src1.now }
+    ensures {
+        pe_dst.new.c ≡ fips.poly_scalar_mul
+            (fips.innerProductNTT (length pv_src1.now) (specs.polys pv_src1.now) (specs.polys pv_src2.now)) specs.R_INV
+    }
 {
     let n_rows = pv_src1.len();
 
