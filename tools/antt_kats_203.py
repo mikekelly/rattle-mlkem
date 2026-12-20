@@ -1,4 +1,4 @@
-"""Writes fips203/kats/specs/*.antt (but Joins.antt and Lib.antt): known-answer values stated as
+"""Writes fips203/kats/specs/*.antt but Joins.antt: known-answer values stated as
 theorems about the FIPS 203 twin, each proved by `refl` or by joining such theorems, so AnTT's
 kernel runs the specification on them.
 
