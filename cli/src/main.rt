@@ -14,7 +14,7 @@
 //!   decapsulation disagree on a test's shared secret (or reject its keys).
 //! - `accumulate-without-dk SET N`: the same, but `dk` is not written to the hash, as in Go's
 //!   `crypto/mlkem` TestAccumulated. CCTV's published hashes were made with FIPS 203's draft
-//!   key generation, G(d) without k; Go's are for the final standard (see docs/TESTING.md).
+//!   key generation, G(d) without k; Go's are for the final standard (see docs/PORTING.md).
 //!
 //! SET is `768` or `1024`. Hex is read in either case and printed in lower case. Empty lines
 //! are skipped. At a malformed line (an unknown request or set, a wrong number of fields, bad

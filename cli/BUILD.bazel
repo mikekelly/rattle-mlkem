@@ -13,15 +13,3 @@ rattle_binary(
     whole_program = True,
 )
 
-# For development only: the same program, built without checking any proof.
-rattle_binary(
-    name = "mlkemcli_unproved",
-    deps = [
-        "//mlkem",
-        "@rattle//library/std",
-        "@rattle_sha3//sha3",
-    ],
-    o3 = True,
-    proved = False,
-    whole_program = True,
-)

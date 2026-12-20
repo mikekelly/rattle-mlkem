@@ -120,6 +120,7 @@ fn key_expand_from_private_seed(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
 )
+    requires { pk_mlkem_key.old.has_private_seed ≡ true }
     ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
 {
     let mut private_seed_hash = [0u8; 64]; // Sha3_512::RESULT_SIZE
