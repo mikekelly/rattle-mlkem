@@ -32,16 +32,18 @@ Each library passes Rattle's proof check and declares no axioms. A library's con
 once a proved program uses them (the threat model's
 ["Unlinked libraries"](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#known-holes)).
 The test driver, `cli/mlkemcli`, is such a program: it calls every public function, and has a
-verdict, Rattle's
+verdict. Its MIR is proved with the libraries' contracts holding at every call it makes, and
+its executable refines its MIR: Rattle's
 [guarantee](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md#what-a-verified-build-guarantees)
-that every run of its executable has no undefined behavior, for any input, with every call into
-`mlkem`, `sha3` and `keccak` meeting its contract. That executable is the one that the tests run.
+is that every run of the executable has no undefined behavior, for any input (it may still
+abort if it runs out of a resource such as stack). That executable is the one that the tests
+run; what it prints is checked by the tests.
 
 | Claim | Status | Where |
 |---|---|---|
 | All of `mlkem` is `#[total]` except `SampleNTT` and its callers: no panic, every index in bounds, no overflow, every loop terminates. `SampleNTT`'s loop has no bound that is proved here (SymCrypt proves it ends from properties of Keccak), so it and its callers, the public functions among them, are `#[partial]` and `#[never_panics]`: they never panic, but their termination is not proved | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
 | The `debug_assert!`s of SymCrypt's portable arithmetic and workflow code hold, as a `requires`, `ensures`, loop invariant or `prove!`: every coefficient is below q (a ghost invariant of `PolyElement`), and the intermediate bounds of the reductions and accumulations (3494, 4698, 8026, 1368, and the centred binomial range [−2, 2]). Two are weaker here: where SymCrypt asserts that a PRF state is SHAKE256, the port requires SHAKE128 or SHAKE256 (its callers set SHAKE256), and SymCrypt's checks of ciphertext sizes against the parameter sets are replaced by bounds | **Proved** | `mlkem/src/`, `mlkem/proofs/` |
-| Every run of the driver's executable has no undefined behavior, for any input, and every call that it makes into `mlkem`, `sha3` and `keccak` meets its contract | **Proved**: the driver's verdict | `cli/` |
+| The driver's MIR meets the contract of every call it makes into `mlkem`, `sha3` and `keccak`, and every run of its executable, which refines that MIR, has no undefined behavior, for any input | **Proved**: the driver's verdict | `cli/` |
 | The twin (FIPS 203 in AnTT, transliterated from SymCrypt's Lean spec) gives the published answers in 170 theorems: intermediate and whole-function values (KeyGen, Encaps, Decaps) from NIST ACVP (ML-KEM-768 and ML-KEM-1024), C2SP CCTV and Wycheproof, plus a few internal checks. Several theorems can come from one vector; [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) lists them | **Proved**, by `refl` (whole functions by joining proved pieces), under AnTT's default step limit | `fips203/kats/` |
 | The twin's BitsToBytes and BytesToBits equal those of rattle-sha3's FIPS 202 twin on every input | **Proved** | `fips203/specs/Conversions.antt` |
 | The twin says what FIPS 203 says, for inputs of the right sizes. Its SampleNTT stops after 2^64 steps, where FIPS 203's loop has no bound; no input is known to come near it | **Reviewed** line by line | [docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md) |

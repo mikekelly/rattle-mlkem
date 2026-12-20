@@ -18,7 +18,7 @@ Rattle
   Copyright 2026 Anthropic PBC. Apache License 2.0: third_party/rattle/LICENSE.txt, with
   Rattle's NOTICE in third_party/rattle/NOTICE.txt
   - MODULE.bazel repeats the Rust toolchain settings of rattle/MODULE.bazel.
-  - .bazelrc repeats settings of rattle/.bazelrc, and adds a line of its own.
+  - .bazelrc repeats some settings of rattle/.bazelrc.
 
 Test vectors (testdata/SOURCES.md gives URLs, commits and hashes)
   - testdata/acvp: from the National Institute of Standards and Technology's ACVP-Server,

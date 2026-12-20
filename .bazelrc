@@ -1,7 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 # Copied from Rattle's rattle/.bazelrc (see NOTICE), and modified: only these settings are
-# kept, and the last line is new.
+# kept.
 
 build --@rules_rust//rust/toolchain/channel=nightly
 build --incompatible_strict_action_env
