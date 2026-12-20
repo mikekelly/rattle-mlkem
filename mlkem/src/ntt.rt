@@ -711,6 +711,7 @@ pub(crate) fn poly_element_sample_cbd_from_bytes(
 )
     requires { eta ≡ 2 }
     requires room { 64 * eta ≤ length pb_src.now }
+    ensures sampled { pe_dst.new.c ≡ fips.SamplePolyCBD eta (take (64 * eta) pb_src.now) }
 {
     // Note (Rust): using an index rather than incrementing pb_src in place.
     let mut src_i = 0usize;

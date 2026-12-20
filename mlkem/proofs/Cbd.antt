@@ -1,0 +1,282 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cbd ⦃this_target : ThisTarget⦄ where
+
+-- poly_element_sample_cbd_from_bytes against the twin's SamplePolyCBD_2 (src/ntt.rt).
+--
+-- The code loads 4 bytes, a word x, and sums its bits in pairs: base-4 digit m of
+-- (x & 0x55555555) + ((x >> 1) & 0x55555555) is bit 2m plus bit 2m + 1 of x, since no digit of
+-- either summand is above 1 and so the sum carries nowhere (`digits_add`). Coefficient i + j
+-- takes digits 2j and 2j + 1, which SamplePolyCBD_2 calls x and y: each counts two bits of the
+-- input from bit 4(i + j), and bit 8s + t of the input is bit t of the word loaded at byte s.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use
+    drop-drop, drop_left, get_elem?, get_or, get_or-append, get_or-drop, length-take_of_le, lengths, set, take-append-drop
+from Rattle.core.specs.Numbers.Bits use little_endian
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from native.Nat use div-div-eq-div-mul, div-one, mul_comm, pow-add
+from native.Bits use
+    bit_and-div-two-pow, bit_and-mod-two-pow, bit_and-one, bit_and-two-pow-sub-one, test_bit, test_bit-suc, test_bit-zero
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use
+    ByteEncode_j, BytesToBits, SamplePolyCBD, SamplePolyCBD_i, bits_count, sub_q
+from Rattle.mlkem.specs use agrees_below
+from Rattle.mlkem.crate.proofs.Lemmas use cbd_digits, digits_le2-shift, div_four_step, masked_digits, reduced-set
+from Rattle.mlkem.crate.proofs.Encoding use
+    BEj-at, BEj-length, BEj-split, BytesToBits-append, BytesToBits-cons, BytesToBits-le, BytesToBits-length,
+    BytesToBits-nil, agrees-all, agrees-set, all_from, all_from-at, mul_next_le'
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal,
+    ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal,
+    ntt-poly_element_sample_cbd_from_bytes-returns-clause-sampled-goal
+
+-- Bits of the input from byte n on.
+pub BytesToBits-drop8 : (n : ℕ) (B : List ℕ) → drop (8 * n) (BytesToBits B) ≡ BytesToBits (drop n B)
+BytesToBits-drop8 zero B = refl
+BytesToBits-drop8 (suc n) [] =
+  let e : 8 * suc n ≡ suc (8 * n + 7) = omega in
+  ap (λ k. drop k (BytesToBits [])) e ∙ ap (drop (suc (8 * n + 7))) BytesToBits-nil ∙ sym BytesToBits-nil
+BytesToBits-drop8 (suc n) (x ∷ B) =
+  let e : 8 * suc n ≡ 8 + 8 * n = omega in
+  ap (λ k. drop k (BytesToBits (x ∷ B))) e ∙ sym (drop-drop (8 * n) 8 (BytesToBits (x ∷ B)))
+    ∙ ap (λ l. drop (8 * n) (drop 8 l)) (BytesToBits-cons x B)
+    ∙ ap (λ l. drop (8 * n) l)
+        (ap (λ k. drop k (ByteEncode_j 8 x ++ BytesToBits B)) (sym (BEj-length 8 x)) ∙ drop_left (ByteEncode_j 8 x) (BytesToBits B))
+    ∙ BytesToBits-drop8 n B
+
+-- Dropping k of the n low bits of a.
+pub drop-BEj : (k n a : ℕ) (rest : List Bool) → k ≤ n
+  → drop k (ByteEncode_j n a ++ rest) ≡ ByteEncode_j (n - k) (a / 2 ^ k) ++ rest
+drop-BEj k n a rest le =
+  let e : n ≡ k + (n - k) = omega le in
+  let low = ByteEncode_j k (a % 2 ^ k) in
+  ap (λ m. drop m (ByteEncode_j n a ++ rest)) (sym (BEj-length k (a % 2 ^ k)))
+    ∙ ap (λ l. drop (length low) (l ++ rest)) (ap (λ m. ByteEncode_j m a) e ∙ BEj-split k (n - k) a)
+    ∙ ap (drop (length low)) (append_assoc low (ByteEncode_j (n - k) (a / 2 ^ k)) rest)
+    ∙ drop_left low (ByteEncode_j (n - k) (a / 2 ^ k) ++ rest)
+
+pub bit-num : (a : ℕ) → cond (test_bit a 0) 1 0 ≡ a % 2
+bit-num a =
+  let cases : (a % 2 ≡ 0) ⊎ (a % 2 ≡ 1) = omega in
+  elim cases [ inl z ↦ rw (test_bit-zero a, z) refl | inr o ↦ rw (test_bit-zero a, o) refl ]
+
+-- bits_count 2 of a's low bits: bit 0 plus bit 1 of a.
+pub bits_count-BEj : (n a : ℕ) (rest : List Bool) → 2 ≤ n → bits_count 2 (ByteEncode_j n a ++ rest) ≡ a % 2 + a / 2 % 2
+bits_count-BEj n a rest two =
+  let L = ByteEncode_j n a ++ rest in
+  let len = BEj-length n a in
+  let g0 : get_or L 0 false ≡ test_bit a 0 = get_or-append (ByteEncode_j n a) rest false 0 (omega (len, two)) ∙ BEj-at n a 0 (omega two) in
+  let g1 : get_or L 1 false ≡ test_bit (a / 2) 0 =
+    get_or-append (ByteEncode_j n a) rest false 1 (omega (len, two)) ∙ BEj-at n a 1 (omega two) ∙ test_bit-suc a 0 in
+  rw (g0, g1, bit-num a, bit-num (a / 2)) (omega)
+
+-- bits_count 2 reads two bits.
+pub bits_count-congr : (L K : List Bool) (p : ℕ) → get_or L p false ≡ get_or K p false
+  → get_or L (p + 1) false ≡ get_or K (p + 1) false → bits_count 2 (drop p L) ≡ bits_count 2 (drop p K)
+bits_count-congr L K p h0 h1 =
+  let e0 : p + 0 ≡ p = omega in
+  let a0 : get_or (drop p L) 0 false ≡ get_or (drop p K) 0 false =
+    get_or-drop p L 0 false ∙ ap (λ k. get_or L k false) e0 ∙ h0 ∙ ap (λ k. get_or K k false) (sym e0) ∙ sym (get_or-drop p K 0 false) in
+  let a1 : get_or (drop p L) 1 false ≡ get_or (drop p K) 1 false =
+    get_or-drop p L 1 false ∙ h1 ∙ sym (get_or-drop p K 1 false) in
+  rw (a0, a1) refl
+
+-- Digit m of the mask 0x55555555 is 1, for m below 16.
+pub mask-table : all_from (λ k. eqb (1431655765 / 2 ^ (2 * k) % 4) 1) 0 16 ≡ true
+unfolding all_from
+mask-table = refl
+
+pub mask-digit-one : (m : ℕ) → m < 16 → 1431655765 / 2 ^ (2 * m) % 4 ≡ 1
+mask-digit-one m small =
+  grind (all_from-at (λ k. eqb (1431655765 / 2 ^ (2 * k) % 4) 1) 0 16 m mask-table (omega) (omega small))
+
+-- Digit m of x & 0x55555555 is bit 2m of x.
+pub masked-digit-eq : (x m : ℕ) → m < 16 → bit_and x 1431655765 / 2 ^ (2 * m) % 4 ≡ x / 2 ^ (2 * m) % 2
+masked-digit-eq x m small =
+  let d = 2 ^ (2 * m) in
+  let down : bit_and x 1431655765 / d ≡ bit_and (x / d) (1431655765 / d) = bit_and-div-two-pow (2 * m) x 1431655765 in
+  let low : bit_and (x / d) (1431655765 / d) % 4 ≡ bit_and (x / d % 4) (1431655765 / d % 4) =
+    bit_and-mod-two-pow 2 (x / d) (1431655765 / d) in
+  let one : bit_and (x / d % 4) 1 ≡ x / d % 4 % 2 = bit_and-one (x / d % 4) ∙ bit-num (x / d % 4) in
+  rw (down, low, mask-digit-one m small, one) (omega)
+
+-- With no carries, digit j of A + B is the sum of their digits j.
+pub digits_add : (j A B : ℕ) → ((i : ℕ) → A / 2 ^ (2 * i) % 4 ≤ 1) → ((i : ℕ) → B / 2 ^ (2 * i) % 4 ≤ 1)
+  → (A + B) / 2 ^ (2 * j) % 4 ≡ A / 2 ^ (2 * j) % 4 + B / 2 ^ (2 * j) % 4
+digits_add zero A B da db =
+  let a0 : A % 4 ≤ 1 = rw (sym (div-one A)) (da 0) in
+  let b0 : B % 4 ≤ 1 = rw (sym (div-one B)) (db 0) in
+  rw (div-one (A + B), div-one A, div-one B) (omega (a0, b0))
+digits_add (suc j) A B da db =
+  let a0 : A % 4 ≤ 1 = rw (sym (div-one A)) (da 0) in
+  let b0 : B % 4 ≤ 1 = rw (sym (div-one B)) (db 0) in
+  let quarter : (A + B) / 4 ≡ A / 4 + B / 4 = omega (a0, b0) in
+  let da4 : (i : ℕ) → A / 4 / 2 ^ (2 * i) % 4 ≤ 1 = λ i. rw (sym (div_four_step A i)) (da (suc i)) in
+  let db4 : (i : ℕ) → B / 4 / 2 ^ (2 * i) % 4 ≤ 1 = λ i. rw (sym (div_four_step B i)) (db (suc i)) in
+  rw (div_four_step (A + B) j, quarter, div_four_step A j, div_four_step B j) (digits_add j (A / 4) (B / 4) da4 db4)
+
+-- Digit m of the summed word is the sum of the two bits that SamplePolyCBD counts from bit
+-- 8s + 2m of the input, where x is the word at byte s.
+pub cbd-digit : (src : List ℕ) (s x m : ℕ) → little_endian 4 x ≡ take 4 (drop s src) → m < 16
+  → (bit_and x 1431655765 + bit_and (x / 2 ^ 1) 1431655765) / 2 ^ (2 * m) % 4
+    ≡ bits_count 2 (drop (8 * s + 2 * m) (BytesToBits src))
+cbd-digit src s x m word small =
+  let sum = digits_add m (bit_and x 1431655765) (bit_and (x / 2 ^ 1) 1431655765) (masked_digits x) (masked_digits (x / 2 ^ 1)) in
+  let dx : bit_and x 1431655765 / 2 ^ (2 * m) % 4 ≡ x / 2 ^ (2 * m) % 2 = masked-digit-eq x m small in
+  let dy : bit_and (x / 2 ^ 1) 1431655765 / 2 ^ (2 * m) % 4 ≡ x / 2 ^ (2 * m) / 2 % 2 =
+    masked-digit-eq (x / 2 ^ 1) m small
+      ∙ ap (λ v. v % 2) (div-div-eq-div-mul x 2 (2 ^ (2 * m)) ∙ ap (λ v. x / v) (mul_comm 2 (2 ^ (2 * m)))
+          ∙ sym (div-div-eq-div-mul x (2 ^ (2 * m)) 2)) in
+  let e1 : BytesToBits (drop s src) ≡ BytesToBits (take 4 (drop s src)) ++ BytesToBits (drop 4 (drop s src)) =
+    ap BytesToBits (sym (take-append-drop 4 (drop s src))) ∙ BytesToBits-append (take 4 (drop s src)) (drop 4 (drop s src)) in
+  let e2 : BytesToBits (take 4 (drop s src)) ≡ ByteEncode_j 32 x = ap BytesToBits (sym word) ∙ BytesToBits-le 4 x in
+  let R = BytesToBits (drop 4 (drop s src)) in
+  let stream : drop (8 * s + 2 * m) (BytesToBits src) ≡ ByteEncode_j (32 - 2 * m) (x / 2 ^ (2 * m)) ++ R =
+    sym (drop-drop (2 * m) (8 * s) (BytesToBits src)) ∙ ap (drop (2 * m)) (BytesToBits-drop8 s src)
+      ∙ ap (drop (2 * m)) (e1 ∙ ap (λ l. l ++ R) e2) ∙ drop-BEj (2 * m) 32 x R (omega small) in
+  let counted : bits_count 2 (drop (8 * s + 2 * m) (BytesToBits src)) ≡ x / 2 ^ (2 * m) % 2 + x / 2 ^ (2 * m) / 2 % 2 =
+    ap (bits_count 2) stream ∙ bits_count-BEj (32 - 2 * m) (x / 2 ^ (2 * m)) R (omega small) in
+  sum ∙ rw (dx, dy) (sym counted)
+
+-- The twin's coefficient c.
+pub CBDi-length : (n η : ℕ) (b : List Bool) → length (SamplePolyCBD_i n η b) ≡ n
+CBDi-length zero η b = refl
+CBDi-length (suc n) η b = ap suc (CBDi-length n η (drop (2 * η) b))
+
+pub CBDi-at : (n η : ℕ) (b : List Bool) (j : ℕ) → j < n
+  → get_or (SamplePolyCBD_i n η b) j 0 ≡ sub_q (bits_count η (drop (j * (2 * η)) b)) (bits_count η (drop η (drop (j * (2 * η)) b)))
+CBDi-at zero η b j lt = absurd (omega lt)
+CBDi-at (suc n) η b zero lt =
+  let e : zero * (2 * η) ≡ 0 = omega in
+  ap (λ k. sub_q (bits_count η (drop k b)) (bits_count η (drop η (drop k b)))) (sym e)
+CBDi-at (suc n) η b (suc j) lt =
+  CBDi-at n η (drop (2 * η) b) j (omega lt)
+    ∙ ap (λ l. sub_q (bits_count η l) (bits_count η (drop η l))) (drop-drop (j * (2 * η)) (2 * η) b ∙ ap (λ k. drop k b) e)
+  where
+    e : 2 * η + j * (2 * η) ≡ suc j * (2 * η)
+    e = omega
+
+pub cbd-length : (B : List ℕ) → length (SamplePolyCBD 2 B) ≡ 256
+unfolding SamplePolyCBD
+cbd-length B = CBDi-length 256 2 (BytesToBits B)
+
+-- A bit of the first n bytes is that bit of the whole input.
+pub prefix-bit : (src : List ℕ) (n p : ℕ) → n ≤ length src → p < 8 * n
+  → get_or (BytesToBits (take n src)) p false ≡ get_or (BytesToBits src) p false
+prefix-bit src n p room lt =
+  let X = BytesToBits (take n src) in
+  let lenX : length X ≡ 8 * n = BytesToBits-length (take n src) ∙ ap (λ k. 8 * k) (length-take_of_le n src room) in
+  sym (ap (λ l. get_or l p false)
+        (ap BytesToBits (sym (take-append-drop n src)) ∙ BytesToBits-append (take n src) (drop n src))
+      ∙ get_or-append X (BytesToBits (drop n src)) false p (omega (lt, lenX)))
+
+pub cbd-at : (src : List ℕ) (c : ℕ) → c < 256 → 128 ≤ length src
+  → get_or (SamplePolyCBD 2 (take 128 src)) c 0
+    ≡ sub_q (bits_count 2 (drop (4 * c) (BytesToBits src))) (bits_count 2 (drop (4 * c + 2) (BytesToBits src)))
+unfolding SamplePolyCBD
+cbd-at src c lt room =
+  let X = BytesToBits (take 128 src) in
+  let Y = BytesToBits src in
+  let p = c * (2 * 2) in
+  let pe : p ≡ 4 * c = omega in
+  let bit : (t : ℕ) → t < 4 → get_or X (p + t) false ≡ get_or Y (p + t) false =
+    λ t small. prefix-bit src 128 (p + t) room (omega (pe, lt, small)) in
+  let x_eq : bits_count 2 (drop p X) ≡ bits_count 2 (drop p Y) =
+    bits_count-congr X Y p (ap (λ k. get_or X k false) (omega) ∙ bit 0 (omega) ∙ ap (λ k. get_or Y k false) (omega)) (bit 1 (omega)) in
+  let y_eq : bits_count 2 (drop 2 (drop p X)) ≡ bits_count 2 (drop (4 * c + 2) Y) =
+    ap (bits_count 2) (drop-drop 2 p X)
+      ∙ bits_count-congr X Y (p + 2) (bit 2 (omega)) (ap (λ k. get_or X k false) (omega) ∙ bit 3 (omega) ∙ ap (λ k. get_or Y k false) (omega))
+      ∙ ap (λ k. bits_count 2 (drop k Y)) (omega) in
+  CBDi-at 256 2 X c lt ∙ ap (λ v. sub_q v (bits_count 2 (drop 2 (drop p X)))) (x_eq ∙ ap (λ k. bits_count 2 (drop k Y)) pe)
+    ∙ ap (sub_q (bits_count 2 (drop (4 * c) Y))) y_eq
+
+-- The code's coefficient: (a − b) mod 2^32, then Q added if it wrapped, is a − b mod q.
+pub cbd-coef : (a b r1 r2 : ℕ) → a ≤ 2 → b ≤ 2 → (b ≤ a → r1 ≡ a - b) → (a < b → a < r1)
+  → (r1 ≡ (a + 4294967296 - b) % 4294967296) → (r2 ≡ (r1 + bit_and 3329 (r1 / 2 ^ 16)) % 4294967296) → r2 ≡ sub_q a b
+cbd-coef a b r1 r2 ha hb exact wraps e1 e2 =
+  let cases : (b ≤ a) ⊎ (a < b) = omega in
+  elim cases [
+    inl ge ↦
+      let z : r1 / 2 ^ 16 ≡ 0 = omega (exact ge, ha) in
+      let m0 : bit_and 3329 (r1 / 2 ^ 16) ≡ 0 = rw z refl in
+      omega (exact ge, e2, m0, ge, ha, hb)
+  | inr lt ↦
+      let z : r1 / 2 ^ 16 ≡ 65535 = omega (e1, lt, ha, hb) in
+      let m0 : bit_and 3329 (r1 / 2 ^ 16) ≡ 3329 = rw z refl in
+      omega (e1, e2, m0, lt, ha, hb)
+  ]
+
+pub ntt-poly_element_sample_cbd_from_bytes-loop-j-init {𝓁} : ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal {𝓁}
+ntt-poly_element_sample_cbd_from_bytes-loop-j-init known =
+  let outer = known.loop-i.invariant in
+  let x = known.load_u32_le-sample_bits.result in
+  let s = known.loop-i.src_i in
+  let i = known.loop-i.i in
+  ( rw known.sample_bits.is (cbd_digits x)
+  , outer.3
+  , outer.4
+  , λ m small.
+      let e : 8 * s + 2 * m ≡ 4 * (i + 0) + 2 * m = omega (outer.2) in
+      rw known.sample_bits.is
+        (cbd-digit known.args.pb_src.now s x m known.load_u32_le-sample_bits.ensures.value (omega small)
+          ∙ ap (λ k. bits_count 2 (drop k (BytesToBits known.args.pb_src.now))) e)
+  , subst (λ n. agrees_below known.loop-i.pe_dst-c (SamplePolyCBD 2 (take 128 known.args.pb_src.now)) n) (omega) outer.5
+  )
+
+pub ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved {𝓁} : ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal {𝓁}
+ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved known =
+  let inv = known.loop-j.invariant in
+  let src = known.args.pb_src.now in
+  let X = BytesToBits src in
+  let i = known.loop-i.i in
+  let j = known.loop-j.j in
+  let S = known.loop-j.sample_bits in
+  let c = known.loop-j.pe_dst-c in
+  let eta2 : known.args.eta ≡ 2 = known.requires.unnamed-1 in
+  let i_lt : i + j < 256 = omega (known.loop-i-test.is, known.loop-i.invariant.0, known.loop-j-test.is) in
+  let coef = known.coefficient.result in
+  let low : coef ≡ S % 16 = known.coefficient.is ∙ bit_and-two-pow-sub-one 4 S in
+  let a_is : bit_and coef 3 ≡ S / 2 ^ (2 * 0) % 4 = bit_and-two-pow-sub-one 2 coef ∙ rw low (omega) in
+  let b_is : coef / 2 ^ 2 ≡ S / 2 ^ (2 * 1) % 4 = rw low (omega) in
+  let x_cnt : bit_and coef 3 ≡ bits_count 2 (drop (4 * (i + j)) X) =
+    a_is ∙ inv.3 0 (omega known.loop-j-test.is) ∙ ap (λ k. bits_count 2 (drop k X)) (omega) in
+  let y_cnt : coef / 2 ^ 2 ≡ bits_count 2 (drop (4 * (i + j) + 2) X) =
+    b_is ∙ inv.3 1 (omega known.loop-j-test.is) ∙ ap (λ k. bits_count 2 (drop k X)) (omega) in
+  let value : known.wrapping_add-coefficient.result ≡ sub_q (bit_and coef 3) (coef / 2 ^ 2) =
+    cbd-coef (bit_and coef 3) (coef / 2 ^ 2) known.wrapping_sub-coefficient.result known.wrapping_add-coefficient.result
+      known.prove.0 known.prove.1 known.wrapping_sub-coefficient.ensures.exact known.wrapping_sub-coefficient.ensures.wraps
+      known.wrapping_sub-coefficient.ensures.value known.wrapping_add-coefficient.ensures.value in
+  let twin : known.wrapping_add-coefficient.result ≡ get_or (SamplePolyCBD 2 (take 128 src)) (i + j) 0 =
+    value ∙ rw (x_cnt, y_cnt) (sym (cbd-at src (i + j) i_lt (omega (known.requires.room, eta2)))) in
+  let n_is : (j + 1) % address_space known.target ≡ j + 1 =
+    rw known.wide_words.address_space (omega (known.loop-j-test.is)) in
+  rw n_is
+    ( rw known.sample_bits-2.is (digits_le2-shift S inv.0)
+    , reduced-set c (i + j) known.wrapping_add-coefficient.result inv.1 known.prove-3
+    , grind (inv.2, lengths)
+    , λ m small.
+        let shift : S / 2 ^ 4 / 2 ^ (2 * m) ≡ S / 2 ^ (2 * (m + 2)) =
+          div-div-eq-div-mul S (2 ^ 4) (2 ^ (2 * m)) ∙ ap (λ v. S / v) (sym (pow-add 2 4 (2 * m)) ∙ ap (λ e. 2 ^ e) (omega)) in
+        rw (known.sample_bits-2.is, shift)
+          (inv.3 (m + 2) (omega small) ∙ ap (λ k. bits_count 2 (drop k X)) (omega))
+    , subst (λ n. agrees_below (set c (i + j) known.wrapping_add-coefficient.result) (SamplePolyCBD 2 (take 128 src)) n) (omega)
+        (agrees-set c (SamplePolyCBD 2 (take 128 src)) (i + j) known.wrapping_add-coefficient.result inv.4 twin)
+    )
+
+pub ntt-poly_element_sample_cbd_from_bytes-returns-clause-sampled {𝓁} :
+  ntt-poly_element_sample_cbd_from_bytes-returns-clause-sampled-goal {𝓁}
+ntt-poly_element_sample_cbd_from_bytes-returns-clause-sampled known =
+  let outer = known.loop-i.invariant in
+  let src = known.args.pb_src.now in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, outer.1) in
+  let agree : agrees_below known.loop-i.pe_dst-c (SamplePolyCBD 2 (take 128 src)) 256 =
+    subst (λ n. agrees_below known.loop-i.pe_dst-c (SamplePolyCBD 2 (take 128 src)) n) all_i outer.5 in
+  let r : known.loop-i.pe_dst-c ≡ SamplePolyCBD 2 (take 128 src) =
+    agrees-all known.loop-i.pe_dst-c (SamplePolyCBD 2 (take 128 src)) 256 agree outer.4 (cbd-length (take 128 src)) in
+  ap (λ p. p.c) known.end-pe_dst
+    ∙ subst (λ e. known.loop-i.pe_dst-c ≡ SamplePolyCBD e (take (64 * e) src)) (sym known.requires.unnamed-1) r

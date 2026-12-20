@@ -58,9 +58,7 @@ from Rattle.mlkem.crate.needs use
     ntt-matrix_vector_mont_mul_and_add-loop-j-preserved-goal,
     ntt-vector_mont_dot_product-loop-i-preserved-goal,
     ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal,
-    ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal,
     ntt-poly_element_sample_cbd_from_bytes-prove-goal,
-    ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal,
     ntt-poly_element_compress_and_encode-copy_from_slice-allowed-goal
 
 pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
@@ -394,13 +392,6 @@ ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst known =
   let inv = known.loop-i.invariant in
   record { reduced = reduced-of-reduced_below known.loop-i.pe_dst-c known.loop-i.i inv.4 (omega (inv.5, known.loop-i-test.is)) }
 
-pub ntt-poly_element_sample_cbd_from_bytes-loop-j-init {𝓁} : ntt-poly_element_sample_cbd_from_bytes-loop-j-init-goal {𝓁}
-ntt-poly_element_sample_cbd_from_bytes-loop-j-init known =
-  ( rw known.sample_bits.is (cbd_digits known.load_u32_le-sample_bits.result)
-  , known.loop-i.invariant.3
-  , known.loop-i.invariant.4
-  )
-
 pub ntt-poly_element_sample_cbd_from_bytes-prove {𝓁} : ntt-poly_element_sample_cbd_from_bytes-prove-goal {𝓁}
 ntt-poly_element_sample_cbd_from_bytes-prove known =
   let sb = known.loop-j.sample_bits in
@@ -411,14 +402,6 @@ ntt-poly_element_sample_cbd_from_bytes-prove known =
   let first : bit_and known.coefficient.result 3 ≡ known.coefficient.result % 4 =
     bit_and-two-pow-sub-one 2 known.coefficient.result in
   (omega (first, low, d0), omega (low, d1))
-
-pub ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved {𝓁} : ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved-goal {𝓁}
-ntt-poly_element_sample_cbd_from_bytes-loop-j-preserved known =
-  let inv = known.loop-j.invariant in
-  ( rw known.sample_bits-2.is (digits_le2-shift known.loop-j.sample_bits inv.0)
-  , reduced-set known.loop-j.pe_dst-c (known.loop-i.i + known.loop-j.j) known.wrapping_add-coefficient.result inv.1 known.prove-3
-  , grind (inv.2, lengths)
-  )
 
 pub ntt-poly_element_compress_and_encode-copy_from_slice-allowed {𝓁} :
   ntt-poly_element_compress_and_encode-copy_from_slice-allowed-goal {𝓁}

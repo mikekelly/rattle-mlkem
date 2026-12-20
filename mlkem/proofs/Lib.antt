@@ -11,6 +11,7 @@ pub mod Lemmas
 pub mod Encoding
 pub mod Encode
 pub mod Decode
+pub mod Cbd
 pub mod Common
 pub mod Tables
 pub mod Ntt

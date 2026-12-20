@@ -12,7 +12,8 @@ from Rattle.mlkem.crate.given use
     ntt-matrix_vector_mont_mul_and_add-given, ntt-vector_mont_dot_product-given,
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
 from Rattle.mlkem.specs use acc_le, acc_partial, agrees_below, compressed, decoded, digits_le2, reduced, reduced_below, zero_below
-from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits
+from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count
+from RattleGenerated.Prelude use ℕ, ◌/◌
 from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
 abbrev pub common-wipe_slice {𝓁} : common-wipe_slice-given {𝓁, _}
@@ -148,10 +149,16 @@ ntt-poly_element_sample_ntt_from_shake128 = record {
 }
 
 -- Eight coefficients from each 4 bytes; each 2-bit field of the summed bits is at most 2.
+-- The coefficients before i (and i + j) are the twin's; base-4 digit m of sample_bits is the sum
+-- of the two bits that SamplePolyCBD counts from bit 4(i + j) + 2m on.
 abbrev pub ntt-poly_element_sample_cbd_from_bytes {𝓁} : ntt-poly_element_sample_cbd_from_bytes-given {𝓁, _}
 ntt-poly_element_sample_cbd_from_bytes = record {
   loop-i = λ now. (now.i % 8 ≡ 0) × (now.i ≤ 256) × (now.src_i * 2 ≡ now.i)
-    × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+    × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256)
+    × agrees_below now.pe_dst.old.c (SamplePolyCBD 2 (take 128 now.pb_src.now)) now.i;
   loop-i-measure = λ now. 256 - now.i;
-  loop-j = λ now. digits_le2 now.sample_bits × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+  loop-j = λ now. digits_le2 now.sample_bits × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256)
+    × ((m : ℕ) → m < 16 - 2 * now.j → now.sample_bits / 2 ^ (2 * m) % 4
+        ≡ bits_count 2 (drop (4 * (now.i + now.j) + 2 * m) (BytesToBits now.pb_src.now)))
+    × agrees_below now.pe_dst.old.c (SamplePolyCBD 2 (take 128 now.pb_src.now)) (now.i + now.j);
 }
