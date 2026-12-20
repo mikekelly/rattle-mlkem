@@ -50,9 +50,6 @@ ensures decompressed {
 ensures decoded {
     d ≡ 12 → result ≡ types.common-Error.NoError → pe_dst.new.c ≡ fips.ByteDecode 12 (take 384 pb_src.now)
 }
-```
-
-```
 ensures checked {
     d ≡ 12 → ((result ≡ types.common-Error.NoError)
         ↔ ((i : ℕ) → i < 256 → fips.bits_value 12 0 (drop (i * 12) (fips.BytesToBits pb_src.now)) < fips.q))
@@ -71,8 +68,8 @@ it reads the four bytes at `offset`, little-endian.
 How it is proved (`proofs/Encoding.antt`, `Encode.antt`, `Decode.antt`):
 
 - **Compress_d and Decompress_d, per coefficient, by computation.** The code's multiply-and-shift,
-  `((x · 2580335) >> (32 − d)) + 1) >> 1` masked to d bits, equals the twin's Compress_d(x) for every
-  d from 1 to 11 and every x below q; and its `((y · q) >> (d − 1)) + 1) >> 1`, reduced mod q, equals
+  `(((x · 2580335) >> (32 − d)) + 1) >> 1` masked to d bits, equals the twin's Compress_d(x) for every
+  d from 1 to 11 and every x below q; and its `(((y · q) >> (d − 1)) + 1) >> 1`, reduced mod q, equals
   Decompress_d(y) for every d from 1 to 11 and every y below 2^d. AnTT's kernel checks all
   11 · 3329 and 4094 cases (`compress_ok-all`, `decompress_ok-all`), so this holds for every d that
   the function admits, not only the 1, 4, 5, 10 and 11 that ML-KEM-768 and -1024 use.
