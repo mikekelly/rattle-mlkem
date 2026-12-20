@@ -16,6 +16,7 @@ pub mod NttSpec
 pub mod Multiply
 pub mod Pointwise
 pub mod Vectors
+pub mod Matrix
 pub mod Common
 pub mod Tables
 pub mod Ntt

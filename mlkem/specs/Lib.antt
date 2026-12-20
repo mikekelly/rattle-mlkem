@@ -10,6 +10,7 @@ from Rattle.fips203.specs.Fips203 use
 from native.List use get_or
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
 from std.List use map
+from Rattle.fips202.specs.Fips202 use of_fn
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
 -- The constants of SymCrypt's ntt.rs, as numbers.
@@ -165,3 +166,15 @@ vec_mapped F src old cur i = (length cur ≡ length old)
 -- v̂ᵀ ∘ ŵ over the first n polynomials: the twin's innerProductNTT after n steps, shut.
 unfoldable pub inner_prefix : ℕ → List (List ℕ) → List (List ℕ) → List ℕ
 inner_prefix n v w = innerProductNTT_i n 0 v w poly_zero
+
+-- The n × n matrix of polynomials that a slice holds row by row: entry (i, j) is polynomial
+-- i·n + j. The twin's PolyMatrix, read A[i][j].
+abbrev pub matrix : ℕ → List PolyElementValue → List (List (List ℕ))
+matrix n pm = of_fn n (λ i. of_fn n (λ j. get_or (polys pm) (i * n + j) []))
+
+-- A loop that sets the polynomials of a vector to those of a target T: those before i are T's, and
+-- the others are as they were (old).
+abbrev pub rows_done : List PolyElementValue → List PolyElementValue → List (List ℕ) → ℕ → Type 0
+rows_done cur old T i = (length cur ≡ length old)
+  × ((r : ℕ) → r < i → get_or (polys cur) r [] ≡ get_or T r [])
+  × ((r : ℕ) → i ≤ r → get_or (polys cur) r [] ≡ get_or (polys old) r [])

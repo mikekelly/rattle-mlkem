@@ -14,12 +14,12 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
 from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
-    inner_prefix, layer_rest, polys, reduced, reduced_below, same_from, vec_mapped, zero_below, zeta_at
+    inner_prefix, layer_rest, matrix, polys, reduced, rows_done, reduced_below, same_from, vec_mapped, zero_below, zeta_at
 from native.List use get_or
-from Rattle.fips203.specs.Fips203 use MultiplyNTTs, NTT, NTTInv, mul_q, poly_add, poly_scalar_mul, poly_sub
+from Rattle.fips203.specs.Fips203 use MulVectorNTT, MultiplyNTTs, NTT, NTTInv, mul_q, poly_add, poly_scalar_mul, poly_sub, vec_add
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count, bits_value
-from RattleGenerated.Prelude use ℕ, ◌/◌
+from RattleGenerated.Prelude use ℕ, ◌/◌, []
 from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
 abbrev pub common-wipe_slice {𝓁} : common-wipe_slice-given {𝓁, _}
@@ -162,10 +162,19 @@ ntt-poly_element_decode_and_decompress = record {
 }
 
 -- The accumulator holds the products added so far in this row: none, then j of them.
+-- The rows before i of the destination are done (ŵ[i] + (Â ∘ v̂)[i] · R⁻¹), and the rest are as on
+-- entry; within row i, the accumulator holds the sum of the first j products, in ℤ_q.
 abbrev pub ntt-matrix_vector_mont_mul_and_add {𝓁} : ntt-matrix_vector_mont_mul_and_add-given {𝓁, _}
 ntt-matrix_vector_mont_mul_and_add = record {
-  loop-i = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old 0;
-  loop-j = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old now.j;
+  loop-i = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old 0
+    × rows_done now.pv_dst.old now.args.pv_dst.old
+        (vec_add now.args.n_rows (polys now.args.pv_dst.old)
+          (map (λ f. poly_scalar_mul f 169)
+            (MulVectorNTT now.args.n_rows (matrix now.args.n_rows now.pm_src1.now) (polys now.pv_src2.now))))
+        now.i;
+  loop-j = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old now.j
+    × ((k : ℕ) → k < 256 → get_or now.pa_tmp.old k 0 % 3329
+        ≡ get_or (inner_prefix now.j (get_or (matrix now.args.n_rows now.pm_src1.now) now.i []) (polys now.pv_src2.now)) k 0);
 }
 
 abbrev pub ntt-vector_mont_dot_product {𝓁} : ntt-vector_mont_dot_product-given {𝓁, _}

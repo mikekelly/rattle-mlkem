@@ -39,6 +39,7 @@ use crate::key::*;
 ghost { use Rattle.fips203.specs.Fips203 as fips };
 ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
 ghost { from std.List use map };
+ghost { from native.List use get_or };
 
 //=====================================================
 //  ML-KEM internal high level types
@@ -788,6 +789,10 @@ fn poly_element_mul_and_accumulate_aux(
     requires { (i < n_rows) × (j < n_rows) × (length pm_src1.now ≡ n_rows * n_rows) }
     requires { specs.acc_le pa_tmp.old 3 }
     ensures { specs.acc_grows pa_tmp.old pa_tmp.new }
+    ensures product {
+        specs.acc_adds pa_tmp.old pa_tmp.new
+            (fips.MultiplyNTTs (get_or (specs.polys pm_src1.now) (i * n_rows + j) []) pe_src2.now.c)
+    }
 {
     let src1: &PolyElement = &pm_src1[(i * n_rows) + j];
     poly_element_mul_and_accumulate(src1, pe_src2, pa_tmp);
@@ -803,6 +808,11 @@ pub(crate) fn matrix_vector_mont_mul_and_add(
     requires { (0 < n_rows) × (n_rows ≤ 4) }
     requires { (length pv_src2.now ≡ n_rows) × (length pv_dst.old ≡ n_rows) }
     requires { length pm_src1.now ≡ n_rows * n_rows }
+    ensures {
+        specs.polys pv_dst.new ≡ fips.vec_add n_rows (specs.polys pv_dst.old)
+            (map (λ f. fips.poly_scalar_mul f specs.R_INV)
+                (fips.MulVectorNTT n_rows (specs.matrix n_rows pm_src1.now) (specs.polys pv_src2.now)))
+    }
 {
     let n_rows = n_rows as usize;
 
