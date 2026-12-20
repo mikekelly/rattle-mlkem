@@ -166,7 +166,7 @@ t holds a coefficient that is not below q, as well as for one that fails the has
 
 ## Checking the port: CCTV's accumulated test
 
-`testdata/cctv/README.md` gives hashes for its accumulated test, but they were made with FIPS 203's
+CCTV's README (see `testdata/cctv/PROVENANCE.md`) gives hashes for its accumulated test, but they were made with FIPS 203's
 draft (ipd) key generation, which computes (ρ, σ) = G(d) without the byte k that the final standard
 appends. Its intermediate values are for the draft too. SymCrypt, and this port, implement the final
 standard (`cbd_sample_buffer[32] = n_rows` before G). Evidence:

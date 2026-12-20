@@ -9,7 +9,7 @@
 //! - `decaps SET DKHEX CTHEX`: prints `KHEX`, or `invalid` if the decapsulation key or the
 //!   ciphertext fails FIPS 203's input checks (§7.3: their lengths, or the hash check), or if
 //!   the key holds a coefficient that is not below q (SymCrypt's import check).
-//! - `accumulate SET N`: runs CCTV's accumulated test (testdata/cctv/README.md) over N tests,
+//! - `accumulate SET N`: runs CCTV's accumulated test (testdata/cctv/PROVENANCE.md) over N tests,
 //!   N below 10^9, and prints the SHAKE-128 hash in hex, or `mismatch` if encapsulation and
 //!   decapsulation disagree on a test's shared secret (or reject its keys).
 //! - `accumulate-without-dk SET N`: the same, but `dk` is not written to the hash, as in Go's
@@ -234,7 +234,7 @@ mod kem {
         text::hex_line(&secret)
     }
 
-    /// CCTV's accumulated test for ML-KEM-768 (testdata/cctv/README.md), or without `dk`.
+    /// CCTV's accumulated test for ML-KEM-768 (testdata/cctv/PROVENANCE.md), or without `dk`.
     pub fn accumulate_768(count: usize, write_dk: bool) -> Vec<u8> {
         let mut rng = KeccakState::shake128();
         let mut sink = KeccakState::shake128();
@@ -279,7 +279,7 @@ mod kem {
         text::hex_line(&digest)
     }
 
-    /// CCTV's accumulated test for ML-KEM-1024 (testdata/cctv/README.md), or without `dk`.
+    /// CCTV's accumulated test for ML-KEM-1024 (testdata/cctv/PROVENANCE.md), or without `dk`.
     pub fn accumulate_1024(count: usize, write_dk: bool) -> Vec<u8> {
         let mut rng = KeccakState::shake128();
         let mut sink = KeccakState::shake128();
