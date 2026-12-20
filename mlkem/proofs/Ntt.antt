@@ -16,7 +16,7 @@ from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.mlkem.crate.proofs.Lemmas use
-    acc_bound-even, acc_bound-odd, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
+    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-zero, compress_q, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
     coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
 from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
 from native.Bits use bit_and-two-pow-sub-one, bit_laws
@@ -39,7 +39,14 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_mul_and_accumulate-prove-5-goal,
     ntt-poly_element_mul_and_accumulate-prove-6-goal,
     ntt-poly_element_mul_and_accumulate-prove-8-goal,
-    ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal
+    ntt-poly_element_mul_and_accumulate-loop-i-preserved-goal,
+    ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove-goal,
+    ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-goal,
+    ntt-poly_element_compress_and_encode-cast-coefficient-then-n_bits_per_coefficient-lt12-goal,
+    ntt-poly_element_compress_and_encode-overflow_add-coefficient-then-n_bits_per_coefficient-lt12-goal,
+    ntt-poly_element_compress_and_encode-prove-goal,
+    ntt-poly_element_compress_and_encode-overflow_sub-coefficient-then-n_bits_per_coefficient-lt12-goal,
+    ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode-goal
 
 pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
 ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c known =
@@ -195,3 +202,53 @@ ntt-poly_element_mul_and_accumulate-loop-i-preserved known =
   let n_is : 2 * ((i + 1) % address_space known.target) ≡ 2 * i + 2 =
     rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
   (grind (inv.0, lengths), rw n_is step)
+
+pub ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove {𝓁} :
+  ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove-goal {𝓁}
+ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-prove known =
+  omega (known.loop-i.invariant.1 known.loop-i.i known.element-pa_src.value known.element-pa_src.is,
+    acc_bound-le known.loop-i.i)
+
+pub ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns {𝓁} :
+  ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns-goal {𝓁}
+ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-returns known =
+  let inv = known.loop-i.invariant in
+  rw known.end-pa_src (acc_le-zero known.loop-i.pa_src known.loop-i.i inv.2 (omega (inv.0, known.loop-i-test.is)))
+
+pub ntt-poly_element_compress_and_encode-cast-coefficient-then-n_bits_per_coefficient-lt12 {𝓁} :
+  ntt-poly_element_compress_and_encode-cast-coefficient-then-n_bits_per_coefficient-lt12-goal {𝓁}
+ntt-poly_element_compress_and_encode-cast-coefficient-then-n_bits_per_coefficient-lt12 known =
+  let n = known.args.n_bits_per_coefficient in
+  let c_ok = coeff_lt _ _ _ _ known.ranges.pe_src-invariant.reduced known.element-pe_src-c.is known.coefficient.is in
+  let q = compress_q n known.coefficient.result known.multiplication.result known.if-n_bits_per_coefficient-lt12.is
+    c_ok known.multiplication.is in
+  omega (q, compress_q-small n known.if-n_bits_per_coefficient-lt12.is)
+
+pub ntt-poly_element_compress_and_encode-overflow_add-coefficient-then-n_bits_per_coefficient-lt12 {𝓁} :
+  ntt-poly_element_compress_and_encode-overflow_add-coefficient-then-n_bits_per_coefficient-lt12-goal {𝓁}
+ntt-poly_element_compress_and_encode-overflow_add-coefficient-then-n_bits_per_coefficient-lt12 known =
+  let n = known.args.n_bits_per_coefficient in
+  let c_ok = coeff_lt _ _ _ _ known.ranges.pe_src-invariant.reduced known.element-pe_src-c.is known.coefficient.is in
+  let q = compress_q n known.coefficient.result known.multiplication.result known.if-n_bits_per_coefficient-lt12.is
+    c_ok known.multiplication.is in
+  omega (q, compress_q-small n known.if-n_bits_per_coefficient-lt12.is)
+
+pub ntt-poly_element_compress_and_encode-prove {𝓁} : ntt-poly_element_compress_and_encode-prove-goal {𝓁}
+ntt-poly_element_compress_and_encode-prove known =
+  let n = known.args.n_bits_per_coefficient in
+  let c_ok = coeff_lt _ _ _ _ known.ranges.pe_src-invariant.reduced known.element-pe_src-c.is known.coefficient.is in
+  let q = compress_q n known.coefficient.result known.multiplication.result known.if-n_bits_per_coefficient-lt12.is
+    c_ok known.multiplication.is in
+  let rounded : known.coefficient-3.result ≤ 2 ^ n =
+    omega (q, two-pow-next n, known.coefficient-2.is, known.coefficient-3.is) in
+  rounded
+
+pub ntt-poly_element_compress_and_encode-overflow_sub-coefficient-then-n_bits_per_coefficient-lt12 {𝓁} :
+  ntt-poly_element_compress_and_encode-overflow_sub-coefficient-then-n_bits_per_coefficient-lt12-goal {𝓁}
+ntt-poly_element_compress_and_encode-overflow_sub-coefficient-then-n_bits_per_coefficient-lt12 known =
+  one-shift known.args.n_bits_per_coefficient (omega known.if-n_bits_per_coefficient-lt12.is)
+
+pub ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode {𝓁} :
+  ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode-goal {𝓁}
+ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode known =
+  one-shift known.min-n_bits_to_encode.result (grind (known.min-n_bits_to_encode.ensures.value, known.requires))

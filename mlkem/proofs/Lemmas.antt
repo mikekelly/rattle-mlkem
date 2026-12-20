@@ -14,8 +14,9 @@ from native.List use
 from std.Path use ap, subst, sym, ◌∙◌
 from native.Nat use
     add-mod, add-mul, lt_of_mul-lt-mul_right, mod-mul-mod, mul-le-mul_right, mul-mod-mod, mul-mod_left, mul_assoc,
-    mul_left_comm, one-mul, mod-lt, mul-le-mul, mul_comm
-from Rattle.mlkem.specs use acc_bound, acc_grows, acc_partial, all_zero, reduced, zero_below
+    mul_left_comm, one-mul, mod-lt, mul-le-mul, mul_comm, pow-add, div-lt_iff_lt-mul, mod-eq_of_lt
+from native.Bits use two-pow-le-two-pow, two-pow-pos, two-pow-lt-two-pow
+from Rattle.mlkem.specs use acc_bound, acc_grows, acc_le, acc_partial, all_zero, reduced, zero_below
 
 pub reduced-set : (xs : List ℕ) (i v : ℕ) → reduced xs → v < 3329 → reduced (set xs i v)
 reduced-set xs i v all small j w at =
@@ -215,3 +216,50 @@ acc_bound-odd i =
 -- A coefficient read from a PolyElement, through a copy `r` of it, is below Q.
 pub coeff_lt : (c : List ℕ) (i v r : ℕ) → reduced c → get_elem? c i ≡ Some v → r ≡ v → r < 3329
 coeff_lt c i v r ok at same = rw same (ok i v at)
+
+pub acc_bound-le : (k : ℕ) → acc_bound k ≤ 22445060
+acc_bound-le k =
+  let cases : (k % 2 ≡ 0) ⊎ (k % 2 ≡ 1) = omega in
+  elim cases [ inl even ↦ rw even (omega) | inr odd ↦ rw odd (omega) ]
+
+pub acc_le-set0 : (xs : List ℕ) (n i : ℕ) → acc_le xs n → acc_le (set xs i 0) n
+acc_le-set0 xs n i ok k v at =
+  elim (at_set xs i k 0 at) [
+    inl same ↦ rw same.1 (omega)
+  | inr other ↦ ok k v other.1
+  ]
+
+pub acc_le-zero : (xs : List ℕ) (n : ℕ) → zero_below xs n → length xs ≤ n → acc_le xs 0
+acc_le-zero xs n zeros long k v at = rw (zeros k v (omega (at_bound xs k at, long)) at) (omega)
+
+-- Compress_d's multiply and shift: c * round(2^33 / Q) < 2^33, so shifting it right by 32 - d
+-- leaves less than 2^(d + 1).
+pub compress_bound : (n x : ℕ) → n < 12 → x < 8589934592 → x / 2 ^ (32 - n) < 2 ^ (n + 1)
+compress_bound n x small below =
+  let sum : (n + 1) + (32 - n) ≡ 33 = omega small in
+  let whole : 2 ^ (n + 1) * 2 ^ (32 - n) ≡ 8589934592 = sym (pow-add 2 (n + 1) (32 - n)) ∙ ap (λ e. 2 ^ e) sum in
+  (div-lt_iff_lt-mul (two-pow-pos (32 - n))).1 (rw whole below)
+
+pub two-pow-mod-32 : (n : ℕ) → n < 32 → 2 ^ n % 2 ^ 32 ≡ 2 ^ n
+two-pow-mod-32 n small = mod-eq_of_lt (two-pow-lt-two-pow n 32 small)
+
+pub mul_next_le : (i n m : ℕ) → i < m → i * n + n ≤ m * n
+mul_next_le i n m below =
+  let le : (i + 1) * n ≤ m * n = mul-le-mul_right n (omega below) in
+  grind (le, add-mul)
+
+pub compress_q : (n c x : ℕ) → n < 12 → c < 3329 → x ≡ c * 2580335 → x / 2 ^ (33 - (n + 1)) < 2 ^ (n + 1)
+compress_q n c x small c_ok x_is =
+  let shift : 33 - (n + 1) ≡ 32 - n = omega in
+  rw shift (compress_bound n x small (omega (x_is, c_ok)))
+
+pub compress_q-small : (n : ℕ) → n < 12 → 2 ^ (n + 1) ≤ 4096
+compress_q-small n small = two-pow-le-two-pow (n + 1) 12 (omega small)
+
+pub two-pow-next : (n : ℕ) → 2 ^ (n + 1) ≡ 2 ^ n * 2
+two-pow-next n = pow-add 2 n 1
+
+pub one-shift : (n : ℕ) → n < 32 → 1 ≤ (1 * 2 ^ n) % 2 ^ 32
+one-shift n small =
+  let m : (1 * 2 ^ n) % 2 ^ 32 ≡ 2 ^ n = rw (one-mul (2 ^ n)) (two-pow-mod-32 n small) in
+  omega (m, two-pow-pos n)
