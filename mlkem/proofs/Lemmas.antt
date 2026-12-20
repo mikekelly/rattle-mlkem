@@ -15,7 +15,9 @@ from std.Path use ap, subst, sym, ◌∙◌
 from native.Nat use
     add-mod, add-mul, lt_of_mul-lt-mul_right, mod-mul-mod, mul-le-mul_right, mul-mod-mod, mul-mod_left, mul_assoc,
     mul_left_comm, one-mul, mod-lt, mul-le-mul, mul_comm, pow-add, div-lt_iff_lt-mul, mod-eq_of_lt
-from native.Bits use two-pow-le-two-pow, two-pow-pos, two-pow-lt-two-pow
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or, mul-two-pow-lt-two-pow, two-pow-le-two-pow, two-pow-pos,
+    two-pow-lt-two-pow
 from Rattle.mlkem.specs use acc_bound, acc_grows, acc_le, acc_partial, all_zero, reduced, zero_below
 
 pub reduced-set : (xs : List ℕ) (i v : ℕ) → reduced xs → v < 3329 → reduced (set xs i v)
@@ -263,3 +265,20 @@ pub one-shift : (n : ℕ) → n < 32 → 1 ≤ (1 * 2 ^ n) % 2 ^ 32
 one-shift n small =
   let m : (1 * 2 ^ n) % 2 ^ 32 ≡ 2 ^ n = rw (one-mul (2 ^ n)) (two-pow-mod-32 n small) in
   omega (m, two-pow-pos n)
+
+-- Adding m bits above k bits: bit_or c (b << k) < 2^(k + m).
+pub or_shift_bound : (c b k m : ℕ) → c < 2 ^ k → b < 2 ^ m → k + m ≤ 32 → bit_or c ((b * 2 ^ k) % 2 ^ 32) < 2 ^ (k + m)
+or_shift_bound c b k m c_ok b_ok fits =
+  let shifted : b * 2 ^ k < 2 ^ 32 = mul-two-pow-lt-two-pow m k 32 b b_ok (omega fits) in
+  let no_wrap : (b * 2 ^ k) % 2 ^ 32 ≡ b * 2 ^ k = mod-eq_of_lt shifted in
+  let sum : bit_or c (b * 2 ^ k) ≡ b * 2 ^ k + c = bit_or_comm c (b * 2 ^ k) ∙ mul-two-pow-bit_or k b c c_ok in
+  let top : (b + 1) * 2 ^ k ≤ 2 ^ m * 2 ^ k = mul-le-mul_right (2 ^ k) (omega b_ok) in
+  let spread : (b + 1) * 2 ^ k ≡ b * 2 ^ k + 2 ^ k = rw (add-mul, one-mul) refl in
+  let whole : 2 ^ (k + m) ≡ 2 ^ m * 2 ^ k = pow-add 2 k m ∙ mul_comm (2 ^ k) (2 ^ m) in
+  rw (no_wrap, sum, whole) (omega (top, spread, c_ok))
+
+-- The low n bits, as a mask: bit_and a ((1 << n) - 1) < 2^n.
+pub mask_bound : (a n : ℕ) → n < 32 → bit_and a ((1 * 2 ^ n) % 2 ^ 32 - 1) < 2 ^ n
+mask_bound a n small =
+  let m : (1 * 2 ^ n) % 2 ^ 32 ≡ 2 ^ n = rw (one-mul (2 ^ n)) (two-pow-mod-32 n small) in
+  rw (m, bit_and-two-pow-sub-one n a) (mod-lt a (two-pow-pos n))

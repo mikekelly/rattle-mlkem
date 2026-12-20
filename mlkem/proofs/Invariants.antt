@@ -8,9 +8,9 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_mul_and_accumulate-given, ntt-poly_element_ntt_layer_generic-given,
     ntt-poly_element_sub_from_in_place-given,
     ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-given,
-    ntt-poly_element_compress_and_encode-given
+    ntt-poly_element_compress_and_encode-given, ntt-poly_element_decode_and_decompress-given
 from Rattle.mlkem.specs use acc_le, acc_partial, reduced, zero_below
-from RattleGenerated.Prelude use length, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌-◌
+from RattleGenerated.Prelude use length, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
 abbrev pub common-wipe_slice {𝓁} : common-wipe_slice-given {𝓁, _}
 common-wipe_slice = record {
@@ -91,4 +91,19 @@ ntt-poly_element_compress_and_encode = record {
   loop-i = λ now. (now.n_bits_in_accumulator < 32)
     × (now.cb_dst_written * 8 + now.n_bits_in_accumulator ≡ now.i * now.args.n_bits_per_coefficient)
     × (now.cb_dst_written % 4 ≡ 0);
+}
+
+-- The first i coefficients' bits have been read, and some more in the coefficient being built.
+abbrev pub ntt-poly_element_decode_and_decompress {𝓁} : ntt-poly_element_decode_and_decompress-given {𝓁, _}
+ntt-poly_element_decode_and_decompress = record {
+  loop-i = λ now. (now.n_bits_in_accumulator < 32)
+    × (now.cb_src_read * 8 ≡ now.i * now.args.n_bits_per_coefficient + now.n_bits_in_accumulator)
+    × (now.cb_src_read % 4 ≡ 0)
+    × reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+  loop-n_bits_per_coefficient = λ now. (now.n_bits_in_coefficient ≤ now.args.n_bits_per_coefficient)
+    × (now.coefficient < 2 ^ now.n_bits_in_coefficient)
+    × (now.n_bits_in_accumulator ≤ 32) × ((0 < now.n_bits_in_coefficient) → now.n_bits_in_accumulator < 32)
+    × (now.cb_src_read * 8 ≡ now.i * now.args.n_bits_per_coefficient + now.n_bits_in_coefficient + now.n_bits_in_accumulator)
+    × (now.cb_src_read % 4 ≡ 0);
+  loop-n_bits_per_coefficient-measure = λ now. now.args.n_bits_per_coefficient - now.n_bits_in_coefficient;
 }

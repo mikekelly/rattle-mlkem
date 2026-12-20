@@ -16,10 +16,10 @@ from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.mlkem.crate.proofs.Lemmas use
-    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-zero, compress_q, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
+    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-zero, compress_q, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
     coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
 from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
-from native.Bits use bit_and-two-pow-sub-one, bit_laws
+from native.Bits use bit_and-two-pow-sub-one, bit_laws, two-pow-le-two-pow
 from native.Nat use mul-le-mul
 from RattleLanguage.Target use address_space
 from Rattle.mlkem.specs use acc_bound
@@ -46,7 +46,10 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_compress_and_encode-overflow_add-coefficient-then-n_bits_per_coefficient-lt12-goal,
     ntt-poly_element_compress_and_encode-prove-goal,
     ntt-poly_element_compress_and_encode-overflow_sub-coefficient-then-n_bits_per_coefficient-lt12-goal,
-    ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode-goal
+    ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode-goal,
+    ntt-poly_element_decode_and_decompress-overflow_sub-bits_to_decode-goal,
+    ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved-goal,
+    ntt-poly_element_decode_and_decompress-overflow_mul-coefficient-goal
 
 pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
 ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c known =
@@ -252,3 +255,64 @@ pub ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode {𝓁} :
   ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode-goal {𝓁}
 ntt-poly_element_compress_and_encode-overflow_sub-bits_to_encode known =
   one-shift known.min-n_bits_to_encode.result (grind (known.min-n_bits_to_encode.ensures.value, known.requires))
+
+pub ntt-poly_element_decode_and_decompress-overflow_sub-bits_to_decode {𝓁} :
+  ntt-poly_element_decode_and_decompress-overflow_sub-bits_to_decode-goal {𝓁}
+ntt-poly_element_decode_and_decompress-overflow_sub-bits_to_decode known =
+  one-shift known.min-n_bits_to_decode.result (grind (known.min-n_bits_to_decode.ensures.value, known.requires))
+
+pub ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved {𝓁} :
+  ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved-goal {𝓁}
+ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved known =
+  let inv = known.loop-n_bits_per_coefficient.invariant in
+  let n = known.args.n_bits_per_coefficient in
+  let nbic = known.loop-n_bits_per_coefficient.n_bits_in_coefficient in
+  let ntd = known.min-n_bits_to_decode.result in
+  let join = known.if-n_bits_in_accumulator-eq0 in
+  let ntd_is : ntd ≡ min (n - nbic) join.n_bits_in_accumulator = known.min-n_bits_to_decode.ensures.value in
+  let ntd_le : ntd ≤ n - nbic = grind ntd_is in
+  let bits_ok : known.bits_to_decode.result < 2 ^ ntd =
+    rw known.bits_to_decode.is (mask_bound join.accumulator ntd (omega (ntd_le, known.requires))) in
+  let coefficient_ok : known.coefficient.result < 2 ^ (nbic + ntd) =
+    rw known.coefficient.is (or_shift_bound known.loop-n_bits_per_coefficient.coefficient known.bits_to_decode.result
+      nbic ntd inv.1 bits_ok (omega (ntd_le, known.requires))) in
+  elim join.branch [
+    inl way ↦
+      let nb : join.n_bits_in_accumulator ≡ 32 = way.n_bits_in_accumulator-is in
+      let cb : join.cb_src_read ≡ known.loop-n_bits_per_coefficient.cb_src_read + 4 =
+        way.cb_src_read-is ∙ way.cb_src_read.is in
+      let ntd_pos : 1 ≤ ntd = grind (ntd_is, nb, known.loop-n_bits_per_coefficient-test.is) in
+      ( omega (known.n_bits_in_coefficient.is, ntd_le, inv.0)
+      , rw known.n_bits_in_coefficient.is coefficient_ok
+      , omega (known.n_bits_in_accumulator.is, nb)
+      , λ _. omega (known.n_bits_in_accumulator.is, nb, ntd_pos)
+      , omega (cb, inv.4, way.if-n_bits_in_accumulator-eq0.is, known.n_bits_in_accumulator.is,
+          known.n_bits_in_coefficient.is, nb, ntd_le, ntd_pos, known.requires)
+      , omega (cb, inv.5)
+      )
+  | inr way ↦
+      let nb : join.n_bits_in_accumulator ≡ known.loop-n_bits_per_coefficient.n_bits_in_accumulator =
+        way.n_bits_in_accumulator-is in
+      let cb : join.cb_src_read ≡ known.loop-n_bits_per_coefficient.cb_src_read = way.cb_src_read-is in
+      let nonzero : 1 ≤ known.loop-n_bits_per_coefficient.n_bits_in_accumulator = omega (way.if-n_bits_in_accumulator-eq0.is) in
+      let ntd_pos : 1 ≤ ntd = grind (ntd_is, nb, nonzero, known.loop-n_bits_per_coefficient-test.is) in
+      let ntd_le_acc : ntd ≤ join.n_bits_in_accumulator = grind ntd_is in
+      ( omega (known.n_bits_in_coefficient.is, ntd_le, inv.0)
+      , rw known.n_bits_in_coefficient.is coefficient_ok
+      , omega (known.n_bits_in_accumulator.is, nb, inv.2)
+      , λ _. omega (known.n_bits_in_accumulator.is, nb, ntd_pos, inv.2)
+      , omega (cb, inv.4, known.n_bits_in_accumulator.is, known.n_bits_in_coefficient.is, nb, ntd_le_acc)
+      , omega (cb, inv.5)
+      )
+  ]
+
+pub ntt-poly_element_decode_and_decompress-overflow_mul-coefficient {𝓁} :
+  ntt-poly_element_decode_and_decompress-overflow_mul-coefficient-goal {𝓁}
+ntt-poly_element_decode_and_decompress-overflow_mul-coefficient known =
+  let inv = known.loop-n_bits_per_coefficient.invariant in
+  let n = known.args.n_bits_per_coefficient in
+  let all_bits : known.loop-n_bits_per_coefficient.n_bits_in_coefficient ≡ n =
+    omega (inv.0, known.loop-n_bits_per_coefficient-test.is) in
+  let c_ok : known.loop-n_bits_per_coefficient.coefficient < 2 ^ n = rw (← all_bits) inv.1 in
+  let small : 2 ^ n ≤ 2048 = two-pow-le-two-pow n 11 (omega known.if-n_bits_per_coefficient-lt12.is) in
+  omega (c_ok, small)
