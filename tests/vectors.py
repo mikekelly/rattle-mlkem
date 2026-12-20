@@ -1,0 +1,220 @@
+"""Runs the published ML-KEM-768 and ML-KEM-1024 test vectors through the mlkemcli driver.
+
+    python3 -I tests/vectors.py bazel-bin/cli/mlkemcli
+
+Sources (testdata/SOURCES.md has commits and hashes):
+- NIST ACVP: key generation, encapsulation, decapsulation of valid and modified
+  ciphertexts, and the encapsulation- and decapsulation-key checks.
+- Wycheproof: key generation from seeds, decapsulation after key generation (with Strcmp
+  and MalleableCiphertext cases), encapsulation (with ModulusOverflow keys), and
+  semi-expanded decapsulation keys.
+- CCTV: strcmp, unlucky SampleNTT draws, keys that fail the modulus check, the
+  intermediate-values run, and the accumulated 10,000-test hash.
+
+Each request names its parameter set: `keygen 768 SEEDHEX`, `encaps 1024 EKHEX MHEX`, and so
+on.
+
+The driver takes fixed-size inputs, so a vector with a wrong length can't be expressed in
+its API. Each such vector is sent in a process of its own, which must exit with status 2
+(malformed input) and print nothing.
+"""
+
+import gzip
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdata")
+ACCUMULATED_10K = {
+    768: "f7db260e1137a742e05fe0db9525012812b004d29040a5b606aad3d134b548d3",
+    1024: "47ac888fe61544efc0518f46094b4f8a600965fc89822acb06dc7169d24f3543",
+}
+SIZES = {768: (1184, 2400, 1088), 1024: (1568, 3168, 1568)}  # ek, dk, ciphertext
+SEED, M, K = 64, 32, 32
+NOT_INVALID = object()  # any well-formed answer but `invalid`
+
+
+def load(path):
+    with open(os.path.join(ROOT, path)) as f:
+        return json.load(f)
+
+
+def blocks(path):
+    """CCTV's `name = hex` blocks, separated by blank lines."""
+    out, current = [], {}
+    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                if current:
+                    out.append(current)
+                current = {}
+                continue
+            name, _, value = line.partition(" = ")
+            current[name] = value
+    if current:
+        out.append(current)
+    return out
+
+
+def drive(binary, lines):
+    result = subprocess.run([binary], input="\n".join(lines) + "\n", capture_output=True, text=True)
+    got = result.stdout.splitlines()
+    if result.returncode != 0 or len(got) != len(lines):
+        raise SystemExit(f"FAIL driver: exit status {result.returncode}, {len(lines)} requests, "
+                         f"{len(got)} responses\n{result.stderr[-500:]}")
+    return got
+
+
+class Suite:
+    def __init__(self, label):
+        self.label = label
+        self.cases = []      # (name, request, wanted)
+        self.malformed = []  # (name, request)
+
+    def add(self, name, line, wanted):
+        self.cases.append((name, line, wanted))
+
+    def reject(self, name, line):
+        self.malformed.append((name, line))
+
+    def run(self, binary):
+        failures = []
+        got = drive(binary, [line for _, line, _ in self.cases])
+        for (name, line, want), have in zip(self.cases, got):
+            ok = have != "invalid" if want is NOT_INVALID else have == want.lower()
+            if not ok:
+                wanted = "anything but invalid" if want is NOT_INVALID else want
+                failures.append((name, line, wanted, have))
+        for name, line in self.malformed:
+            result = subprocess.run([binary], input=line + "\n", capture_output=True, text=True)
+            if result.returncode != 2 or result.stdout:
+                failures.append((name, line, "exit 2, no output",
+                                 f"exit {result.returncode}, {len(result.stdout)} bytes out"))
+        for name, line, want, have in failures[:10]:
+            print(f"FAIL {name}\n  request {line[:100]}\n  want {str(want)[:64]}\n  got  {have[:64]}")
+        total = len(self.cases) + len(self.malformed)
+        print(f"{self.label}: {total - len(failures)} of {total} cases passed "
+              f"({len(self.malformed)} of them wrong-length inputs, which the driver must reject)")
+        return len(failures)
+
+
+def sized(value, size):
+    return value is not None and len(value) == 2 * size
+
+
+def acvp(binary, ps):
+    EK, DK, CT = SIZES[ps]
+    suite = Suite(f"ML-KEM-{ps} ACVP")
+    keygen = load("acvp/ML-KEM-keyGen-FIPS203-internalProjection.json")
+    for group in keygen["testGroups"]:
+        if group["parameterSet"] != f"ML-KEM-{ps}":
+            continue
+        for t in group["tests"]:
+            suite.add(f"ACVP keyGen {t['tcId']}", f"keygen {ps} {t['d']}{t['z']}", f"{t['ek']} {t['dk']}")
+    encdec = load("acvp/ML-KEM-encapDecap-FIPS203-internalProjection.json")
+    for group in encdec["testGroups"]:
+        if group["parameterSet"] != f"ML-KEM-{ps}":
+            continue
+        function = group["function"]
+        for t in group["tests"]:
+            name = f"ACVP {function} {t['tcId']}"
+            if function == "encapsulation":
+                suite.add(name, f"encaps {ps} {t['ek']} {t['m']}", f"{t['c']} {t['k']}")
+            elif function == "decapsulation":
+                suite.add(name, f"decaps {ps} {t['dk']} {t['c']}", t["k"])
+            elif function == "encapsulationKeyCheck":
+                # Any m: the key check decides whether encapsulation succeeds.
+                suite.add(name, f"encaps {ps} {t['ek']} {'00' * M}",
+                          NOT_INVALID if t["testPassed"] else "invalid")
+            elif function == "decapsulationKeyCheck":
+                suite.add(name, f"decaps {ps} {t['dk']} {'00' * CT}",
+                          NOT_INVALID if t["testPassed"] else "invalid")
+            else:
+                raise SystemExit(f"unknown ACVP function {function}")
+    return suite.run(binary)
+
+
+def wycheproof(binary, ps):
+    EK, DK, CT = SIZES[ps]
+    suite = Suite(f"ML-KEM-{ps} Wycheproof")
+    j = load(f"wycheproof/mlkem_{ps}_keygen_seed_test.json")
+    for group in j["testGroups"]:
+        for t in group["tests"]:
+            suite.add(f"Wycheproof keygen {t['tcId']}", f"keygen {ps} {t['seed']}", f"{t['ek']} {t['dk']}")
+
+    # Key generation from a seed, then decapsulation: the second request needs the first's dk.
+    j = load(f"wycheproof/mlkem_{ps}_test.json")
+    tests = [t for group in j["testGroups"] for t in group["tests"]]
+    seeds = [t for t in tests if sized(t["seed"], SEED)]
+    keys = drive(binary, [f"keygen {ps} {t['seed']}" for t in seeds])
+    dk_of = {t["tcId"]: k.split()[1] for t, k in zip(seeds, keys)}
+    for t in tests:
+        name = f"Wycheproof decaps {t['tcId']} {','.join(t['flags'])}".rstrip()
+        if not sized(t["seed"], SEED):
+            assert t["result"] == "invalid", name
+            suite.reject(name + " (seed)", f"keygen {ps} {t['seed'] or '-'}")
+        elif not sized(t["c"], CT):
+            assert t["result"] == "invalid", name
+            suite.reject(name + " (ciphertext)", f"decaps {ps} {dk_of[t['tcId']]} {t['c'] or '-'}")
+        else:
+            assert t["result"] == "valid", name
+            suite.add(name + " (ek)", f"keygen {ps} {t['seed']}", f"{t['ek']} {dk_of[t['tcId']]}")
+            suite.add(name, f"decaps {ps} {dk_of[t['tcId']]} {t['c']}", t["K"])
+
+    j = load(f"wycheproof/mlkem_{ps}_encaps_test.json")
+    for group in j["testGroups"]:
+        for t in group["tests"]:
+            name = f"Wycheproof encaps {t['tcId']} {','.join(t['flags'])}".rstrip()
+            if not sized(t["ek"], EK):
+                assert t["result"] == "invalid", name
+                suite.reject(name, f"encaps {ps} {t['ek'] or '-'} {t['m']}")
+            elif t["result"] == "invalid":
+                suite.add(name, f"encaps {ps} {t['ek']} {t['m']}", "invalid")
+            else:
+                suite.add(name, f"encaps {ps} {t['ek']} {t['m']}", f"{t['c']} {t['K']}")
+
+    j = load(f"wycheproof/mlkem_{ps}_semi_expanded_decaps_test.json")
+    for group in j["testGroups"]:
+        for t in group["tests"]:
+            name = f"Wycheproof semi-expanded {t['tcId']} {','.join(t['flags'])}".rstrip()
+            if not sized(t["dk"], DK) or not sized(t["c"], CT):
+                assert t["result"] == "invalid", name
+                suite.reject(name, f"decaps {ps} {t['dk'] or '-'} {t['c'] or '-'}")
+            elif t["result"] == "invalid":
+                suite.add(name, f"decaps {ps} {t['dk']} {t['c']}", "invalid")
+            else:
+                suite.add(name, f"decaps {ps} {t['dk']} {t['c']}", t["K"])
+    return suite.run(binary)
+
+
+def cctv(binary, ps):
+    suite = Suite(f"ML-KEM-{ps} CCTV")
+    for i, b in enumerate(blocks(f"cctv/strcmp-ML-KEM-{ps}.txt")):
+        suite.add(f"CCTV strcmp {i}", f"decaps {ps} {b['dk']} {b['c']}", b["K"])
+    for i, b in enumerate(blocks(f"cctv/unluckysample-ML-KEM-{ps}.txt")):
+        suite.add(f"CCTV unlucky keygen {i}", f"keygen {ps} {b['d']}{b['z']}", f"{b['ek']} {b['dk']}")
+        suite.add(f"CCTV unlucky encaps {i}", f"encaps {ps} {b['ek']} {b['m']}", f"{b['c']} {b['K']}")
+        suite.add(f"CCTV unlucky decaps {i}", f"decaps {ps} {b['dk']} {b['c']}", b["K"])
+    with gzip.open(os.path.join(ROOT, f"cctv/modulus-ML-KEM-{ps}.txt.gz"), "rt") as f:
+        for i, ek in enumerate(line.strip() for line in f if line.strip()):
+            suite.add(f"CCTV modulus {i}", f"encaps {ps} {ek} {'00' * M}", "invalid")
+    last = {}
+    for b in blocks(f"cctv/intermediate-ML-KEM-{ps}.txt"):
+        last.update(b)
+    suite.add("CCTV intermediate keygen", f"keygen {ps} {last['d']}{last['z']}", f"{last['ek']} {last['dk']}")
+    suite.add("CCTV intermediate encaps", f"encaps {ps} {last['ek']} {last['m']}", f"{last['c']} {last['K']}")
+    suite.add("CCTV intermediate decaps", f"decaps {ps} {last['dk']} {last['c']}", last["K"])
+    suite.add("CCTV accumulated 10,000", f"accumulate {ps} 10000", ACCUMULATED_10K[ps])
+    return suite.run(binary)
+
+
+def main():
+    binary = sys.argv[1]
+    failures = sum(suite(binary, ps) for ps in (768, 1024) for suite in (acvp, wycheproof, cctv))
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
