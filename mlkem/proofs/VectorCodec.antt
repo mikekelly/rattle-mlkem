@@ -14,7 +14,7 @@ from std.List use append-nil, append_assoc, map, map-append, map-map
 from std.Path use ap, subst, sym, ◌∙◌
 from RattleLanguage.Target use address_space
 from Rattle.fips202.specs.Fips202 use indices, of_fn
-from Rattle.fips203.specs.Fips203 use ByteDecode, ByteEncode, concat, poly_Compress, poly_Decompress
+from Rattle.fips203.specs.Fips203 use ByteDecode, ByteEncode, BytesToBits, bits_value, concat, poly_Compress, poly_Decompress
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
 from Rattle.mlkem.specs use compressed, decoded, encoded_prefix, polys, rows_done
 from Rattle.mlkem.crate.proofs.Encoding use compressed-lt, decoded-ge, decoded-lt
@@ -26,6 +26,7 @@ from Rattle.mlkem.crate.proofs.Vectors use zero-at
 from Rattle.mlkem.crate.proofs.Lemmas use mul_next_le
 from Rattle.mlkem.crate.proofs.Vectors use polys-at
 from Rattle.mlkem.crate.needs use
+    ntt-vector_decode_and_decompress-returns-in_default-clause-checked-goal,
     ntt-vector_set_zero-loop-i-preserved-goal, ntt-vector_set_zero-returns-goal,
     ntt-vector_decode_and_decompress-loop-i-preserved-goal,
     ntt-vector_decode_and_decompress-returns-clause-decompressed-goal,
@@ -187,7 +188,20 @@ ntt-vector_decode_and_decompress-loop-i-preserved known =
   let lt : i < length known.loop-i.pv_dst = omega (lt_n, known.loop-i.pv_dst-keeps_length) in
   let next : (i + 1) % address_space known.target ≡ i + 1 =
     rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
-  rw next (rows_done-step known.loop-i.pv_dst known.args.pv_dst.old T i known.borrow-pe_dst.new inv lt here)
+  -- For d = 12, polynomial i passed its modulus check, since the call returned NoError.
+  let checked : d ≡ 12 → (r : ℕ) → r < i + 1 → (t : ℕ) → t < 256
+      → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (r * 384) B))) < 3329 =
+    λ twelve r lr t lt.
+      let cases : (r < i) ⊎ (r ≡ i) = omega lr in
+      elim cases [
+        inl before ↦ inv.1 twelve r before t lt
+      | inr same ↦
+          let at_part = (ens.checked twelve).0 known.in-NoError.is t lt in
+          let e : i * d * 32 ≡ r * 384 = rw twelve (omega same) in
+          let p384 : known.index.result.now ≡ drop (r * 384) B = part ∙ ap (λ m. drop m B) e in
+          rw (← p384) at_part
+      ] in
+  rw next (rows_done-step known.loop-i.pv_dst known.args.pv_dst.old T i known.borrow-pe_dst.new inv.0 lt here, checked)
 
 pub ntt-vector_decode_and_decompress-returns-clause-decompressed {𝓁} :
   ntt-vector_decode_and_decompress-returns-clause-decompressed-goal {𝓁}
@@ -198,7 +212,7 @@ ntt-vector_decode_and_decompress-returns-clause-decompressed known small =
   let n = length known.args.pv_dst.old in
   let F : ℕ → List ℕ = λ r. decoded d (drop (r * d * 32) B) in
   let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
-  let done = subst (λ m. rows_done known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) m) all_i inv in
+  let done = subst (λ m. rows_done known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) m) all_i inv.0 in
   let all : polys known.loop-i.pv_dst ≡ of_fn n F = rows_done-all known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) n done refl (of_fn-length n F) in
   ap polys known.end-pv_dst ∙ all
     ∙ of_fn-ext n F (λ r. poly_Decompress d (ByteDecode d (take (32 * d) (drop (32 * d * r) B))))
@@ -215,7 +229,7 @@ ntt-vector_decode_and_decompress-returns-clause-decoded known twelve _ =
   let n = length known.args.pv_dst.old in
   let F : ℕ → List ℕ = λ r. decoded d (drop (r * d * 32) B) in
   let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
-  let done = subst (λ m. rows_done known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) m) all_i inv in
+  let done = subst (λ m. rows_done known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) m) all_i inv.0 in
   let all : polys known.loop-i.pv_dst ≡ of_fn n F = rows_done-all known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) n done refl (of_fn-length n F) in
   let all12 : polys known.loop-i.pv_dst ≡ of_fn n (λ r. decoded 12 (drop (r * 12 * 32) B)) =
     subst (λ e. polys known.loop-i.pv_dst ≡ of_fn n (λ r. decoded e (drop (r * e * 32) B))) twelve all in
@@ -251,3 +265,19 @@ ntt-vector_set_zero-returns known =
   let done = subst (λ m. rows_done known.loop-i.pv_src known.args.pv_src.old (vec_zero n) m) all_i known.loop-i.invariant in
   ap polys known.end-pv_src
     ∙ rows_done-all known.loop-i.pv_src known.args.pv_src.old (vec_zero n) n done refl (length-replicate n poly_zero)
+
+-- The early return, for d = 12: the call for polynomial i failed its modulus check, so not every
+-- value is below q; and if every value were, the call would have returned NoError.
+pub ntt-vector_decode_and_decompress-returns-in_default-clause-checked {𝓁} :
+  ntt-vector_decode_and_decompress-returns-in_default-clause-checked-goal {𝓁}
+ntt-vector_decode_and_decompress-returns-in_default-clause-checked known twelve =
+  let i = known.loop-i.i in
+  let d = known.args.n_bits_per_coefficient in
+  let B = known.args.pb_src.now in
+  let ens = known.poly_element_decode_and_decompress-sc_error.ensures in
+  let e : known.pb_src_index.result ≡ i * 384 = known.pb_src_index.is ∙ rw twelve (omega) in
+  let part : known.index.result.now ≡ drop (i * 384) B = known.index.ensures.value ∙ ap (λ m. drop m B) e in
+  let i_n : i < length known.args.pv_dst.old = omega (known.loop-i-test.is, known.len-n_rows.ensures.value) in
+  ( λ ok. absurd (grind_qf only (ok, known.in_default.is))
+  , λ all. (ens.checked twelve).1 (λ t lt. rw part (all i i_n t lt))
+  )

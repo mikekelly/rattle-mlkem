@@ -234,13 +234,16 @@ ntt-vector_compress_and_encode = record {
         ≡ encoded_prefix now.args.n_bits_per_coefficient now.i now.pv_src.now);
 }
 
--- The polynomials before i are decoded from their 32·d bytes; the rest are as on entry.
+-- The polynomials before i are decoded from their 32·d bytes (and, for d = 12, passed the modulus
+-- check); the rest are as on entry.
 abbrev pub ntt-vector_decode_and_decompress {𝓁} : ntt-vector_decode_and_decompress-given {𝓁, _}
 ntt-vector_decode_and_decompress = record {
   loop-i = λ now. rows_done now.pv_dst.old now.args.pv_dst.old
     (of_fn (length now.args.pv_dst.old) (λ r. decoded now.args.n_bits_per_coefficient
       (drop (r * now.args.n_bits_per_coefficient * 32) now.pb_src.now)))
-    now.i;
+    now.i
+    × (now.args.n_bits_per_coefficient ≡ 12 → (r : ℕ) → r < now.i → (t : ℕ) → t < 256
+        → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (r * 384) now.pb_src.now))) < 3329);
 }
 
 -- The polynomials before i are zero; the rest are as on entry.

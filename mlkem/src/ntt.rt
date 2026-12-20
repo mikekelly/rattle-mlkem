@@ -949,6 +949,11 @@ pub(crate) fn vector_decode_and_decompress(
         n_bits_per_coefficient ≡ 12 → result ≡ types.common-Error.NoError
             → specs.polys pv_dst.new ≡ fips.vec_ByteDecode (length pv_dst.old) 12 pb_src.now
     }
+    ensures checked {
+        n_bits_per_coefficient ≡ 12 → ((result ≡ types.common-Error.NoError)
+            ↔ ((i : ℕ) → i < length pv_dst.old → (t : ℕ) → t < 256
+                → fips.bits_value 12 0 (drop (t * 12) (fips.BytesToBits (drop (i * 384) pb_src.now))) < fips.q))
+    }
 {
     let n_rows = pv_dst.len();
 
