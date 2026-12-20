@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.mlkem.crate.given use
+    ntt-vector_ntt-given, ntt-vector_intt_and_mul_r-given, ntt-vector_mul_r-given,
     common-wipe_slice-given, common-wipe_slice_u16-given, common-wipe_slice_u32-given,
     ntt-poly_element_add_in_place-given, ntt-poly_element_intt_and_mul_r-given,
     ntt-poly_element_intt_layer_generic-given, ntt-poly_element_mul_r-given,
@@ -13,8 +14,8 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
 from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
-    layer_rest, reduced, reduced_below, same_from, zero_below, zeta_at
-from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q, poly_add, poly_scalar_mul, poly_sub
+    layer_rest, reduced, reduced_below, same_from, vec_mapped, zero_below, zeta_at
+from Rattle.fips203.specs.Fips203 use MultiplyNTTs, NTT, NTTInv, mul_q, poly_add, poly_scalar_mul, poly_sub
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count, bits_value
 from RattleGenerated.Prelude use ℕ, ◌/◌
@@ -192,4 +193,20 @@ ntt-poly_element_sample_cbd_from_bytes = record {
     × ((m : ℕ) → m < 16 - 2 * now.j → now.sample_bits / 2 ^ (2 * m) % 4
         ≡ bits_count 2 (drop (4 * (now.i + now.j) + 2 * m) (BytesToBits now.pb_src.now)))
     × agrees_below now.pe_dst.old.c (SamplePolyCBD 2 (take 128 now.pb_src.now)) (now.i + now.j);
+}
+
+-- The vector loops: the polynomials before i are transformed, the rest are as on entry.
+abbrev pub ntt-vector_ntt {𝓁} : ntt-vector_ntt-given {𝓁, _}
+ntt-vector_ntt = record {
+  loop-i = λ now. vec_mapped NTT now.args.pv_src.old now.args.pv_src.old now.pv_src.old now.i;
+}
+
+abbrev pub ntt-vector_intt_and_mul_r {𝓁} : ntt-vector_intt_and_mul_r-given {𝓁, _}
+ntt-vector_intt_and_mul_r = record {
+  loop-i = λ now. vec_mapped (λ f. poly_scalar_mul (NTTInv f) 65536) now.args.pv_src.old now.args.pv_src.old now.pv_src.old now.i;
+}
+
+abbrev pub ntt-vector_mul_r {𝓁} : ntt-vector_mul_r-given {𝓁, _}
+ntt-vector_mul_r = record {
+  loop-i = λ now. vec_mapped (λ f. poly_scalar_mul f 65536) now.pv_src.now now.args.pv_dst.old now.pv_dst.old now.i;
 }

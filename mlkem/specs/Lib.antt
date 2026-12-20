@@ -7,6 +7,8 @@ from native.List use get_elem?
 from Rattle.fips203.specs.Fips203 use
     ByteDecode, NTTInv_j, NTTInv_start, NTT_j, NTT_start, add_q, bitRev, poly_Compress, poly_Decompress, ζ_pow
 from native.List use get_or
+from Rattle.mlkem.types use key-PolyElement as PolyElementValue
+from std.List use map
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
 -- The constants of SymCrypt's ntt.rs, as numbers.
@@ -147,3 +149,14 @@ acc_adds_below old new h n = (k : ℕ) → k < n → get_or new k 0 % 3329 ≡ a
 -- γ_i = ζ^(2·BitRev₇(i) + 1), the twin's factor in BaseCaseMultiply (Algorithm 11), shut.
 unfoldable pub gamma_at : ℕ → ℕ
 gamma_at i = ζ_pow (2 * bitRev 7 i + 1)
+
+-- The coefficients of each polynomial of a vector: the twin's PolyVector.
+abbrev pub polys : List PolyElementValue → List (List ℕ)
+polys ps = map (λ p. p.c) ps
+
+-- A loop over a vector that sets polynomial j to F(src[j]): those before i are set, and the
+-- others are as they were (old).
+abbrev pub vec_mapped : (List ℕ → List ℕ) → List PolyElementValue → List PolyElementValue → List PolyElementValue → ℕ → Type 0
+vec_mapped F src old cur i = (length cur ≡ length old)
+  × ((j : ℕ) → j < i → get_or (polys cur) j [] ≡ F (get_or (polys src) j []))
+  × ((j : ℕ) → i ≤ j → get_or (polys cur) j [] ≡ get_or (polys old) j [])

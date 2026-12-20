@@ -1,0 +1,122 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Vectors ⦃this_target : ThisTarget⦄ where
+
+-- The vector loops of src/ntt.rt, which apply a polynomial kernel to each polynomial of a vector,
+-- against the twin's vector functions (vec_NTT, vec_NTTInv): the coefficient lists of a slice of
+-- PolyElements are specs.polys of it, the twin's PolyVector.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use ext_get_or, get_elem?, get_or, get_or-map_of_lt, get_or-set-ne, get_or-set_same, length-map, length-set, map-set, set
+from std.List use map, map-map
+from std.Path use ap, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use NTT, NTTInv, poly_scalar_mul
+from Rattle.mlkem.types use key-PolyElement as PolyElementValue
+from Rattle.mlkem.specs use polys, vec_mapped
+from Rattle.mlkem.crate.needs use
+    ntt-vector_ntt-loop-i-preserved-goal, ntt-vector_ntt-returns-goal,
+    ntt-vector_intt_and_mul_r-loop-i-preserved-goal, ntt-vector_intt_and_mul_r-returns-goal,
+    ntt-vector_mul_r-loop-i-preserved-goal, ntt-vector_mul_r-returns-goal
+
+pub polys-at : (cur : List PolyElementValue) (i : ℕ) (e : PolyElementValue) → get_elem? cur i ≡ Some e
+  → get_or (polys cur) i [] ≡ e.c
+polys-at [] i e at = absurd (grind_qf only (at))
+polys-at (x ∷ xs) zero e at =
+  let same : x ≡ e = grind_qf only (at) in
+  ap (λ (p : PolyElementValue). p.c) same
+polys-at (x ∷ xs) (suc i) e at = polys-at xs i e at
+
+pub vec_mapped-step : (F : List ℕ → List ℕ) (src old cur : List PolyElementValue) (i : ℕ) (p : PolyElementValue)
+  → vec_mapped F src old cur i → i < length cur → p.c ≡ F (get_or (polys src) i [])
+  → vec_mapped F src old (set cur i p) (i + 1)
+vec_mapped-step F src old cur i p m lt here =
+  let ps : polys (set cur i p) ≡ set (polys cur) i p.c = map-set (λ (q : PolyElementValue). q.c) cur i p in
+  let lt2 : i < length (polys cur) = omega (lt, length-map cur (λ (q : PolyElementValue). q.c)) in
+  ( length-set cur i p ∙ m.0
+  , λ j jl.
+      let cases : (j < i) ⊎ (j ≡ i) = omega jl in
+      elim cases [
+        inl before ↦
+          ap (λ l. get_or l j []) ps ∙ get_or-set-ne (polys cur) i j p.c [] (λ e. absurd (omega (e, before))) ∙ m.1 j before
+      | inr same ↦
+          rw same (ap (λ l. get_or l i []) ps ∙ get_or-set_same (polys cur) i p.c [] lt2 ∙ here)
+      ]
+  , λ j jg. ap (λ l. get_or l j []) ps ∙ get_or-set-ne (polys cur) i j p.c [] (λ e. absurd (omega (e, jg))) ∙ m.2 j (omega jg)
+  )
+
+pub vec_mapped-done : (F : List ℕ → List ℕ) (src old cur : List PolyElementValue) (n : ℕ)
+  → vec_mapped F src old cur n → length src ≡ length old → length old ≤ n → polys cur ≡ map F (polys src)
+vec_mapped-done F src old cur n m ls le =
+  let lc : length (polys cur) ≡ length cur = length-map cur (λ (q : PolyElementValue). q.c) in
+  let lsrc : length (polys src) ≡ length src = length-map src (λ (q : PolyElementValue). q.c) in
+  let lm : length (map F (polys src)) ≡ length (polys src) = length-map (polys src) F in
+  ext_get_or [] (polys cur) (map F (polys src)) (omega (lc, lsrc, lm, m.0, ls))
+    (λ j lt. m.1 j (omega (lt, lc, m.0, le)) ∙ sym (get_or-map_of_lt (polys src) [] [] j F (omega (lt, lc, lsrc, m.0, ls))))
+
+pub ntt-vector_ntt-loop-i-preserved {𝓁} : ntt-vector_ntt-loop-i-preserved-goal {𝓁}
+ntt-vector_ntt-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let cur = known.loop-i.pv_src in
+  let src = known.args.pv_src.old in
+  let e = known.element-pv_src.value in
+  let lt : i < length cur = omega (known.loop-i-test.is, known.len-n_rows.ensures.value, known.loop-i.pv_src-keeps_length) in
+  let here : known.borrow-poly_element_ntt.new.c ≡ NTT (get_or (polys src) i []) =
+    known.poly_element_ntt.ensures.value ∙ ap NTT (sym (polys-at cur i e known.element-pv_src.is) ∙ inv.2 i (omega)) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
+  rw n_is (vec_mapped-step NTT src src cur i known.borrow-poly_element_ntt.new inv lt here)
+
+pub ntt-vector_ntt-returns {𝓁} : ntt-vector_ntt-returns-goal {𝓁}
+ntt-vector_ntt-returns known =
+  ap polys known.end-pv_src
+    ∙ vec_mapped-done NTT known.args.pv_src.old known.args.pv_src.old known.loop-i.pv_src known.loop-i.i known.loop-i.invariant refl
+        (omega (known.loop-i-test.is, known.len-n_rows.ensures.value))
+
+pub ntt-vector_intt_and_mul_r-loop-i-preserved {𝓁} : ntt-vector_intt_and_mul_r-loop-i-preserved-goal {𝓁}
+ntt-vector_intt_and_mul_r-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let cur = known.loop-i.pv_src in
+  let src = known.args.pv_src.old in
+  let F : List ℕ → List ℕ = λ f. poly_scalar_mul (NTTInv f) 65536 in
+  let e = known.element-pv_src.value in
+  let lt : i < length cur = omega (known.loop-i-test.is, known.len-n_rows.ensures.value, known.loop-i.pv_src-keeps_length) in
+  let here : known.borrow-poly_element_intt_and_mul_r.new.c ≡ F (get_or (polys src) i []) =
+    known.poly_element_intt_and_mul_r.ensures.value ∙ ap F (sym (polys-at cur i e known.element-pv_src.is) ∙ inv.2 i (omega)) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
+  rw n_is (vec_mapped-step F src src cur i known.borrow-poly_element_intt_and_mul_r.new inv lt here)
+
+pub ntt-vector_intt_and_mul_r-returns {𝓁} : ntt-vector_intt_and_mul_r-returns-goal {𝓁}
+ntt-vector_intt_and_mul_r-returns known =
+  let F : List ℕ → List ℕ = λ f. poly_scalar_mul (NTTInv f) 65536 in
+  ap polys known.end-pv_src
+    ∙ vec_mapped-done F known.args.pv_src.old known.args.pv_src.old known.loop-i.pv_src known.loop-i.i known.loop-i.invariant refl
+        (omega (known.loop-i-test.is, known.len-n_rows.ensures.value))
+    ∙ sym (map-map (λ f. poly_scalar_mul f 65536) NTTInv (polys known.args.pv_src.old))
+
+pub ntt-vector_mul_r-loop-i-preserved {𝓁} : ntt-vector_mul_r-loop-i-preserved-goal {𝓁}
+ntt-vector_mul_r-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let cur = known.loop-i.pv_dst in
+  let src = known.args.pv_src.now in
+  let F : List ℕ → List ℕ = λ f. poly_scalar_mul f 65536 in
+  let lt : i < length cur = omega (known.loop-i-test.is, known.len-n_rows.ensures.value, known.loop-i.pv_dst-keeps_length, known.requires.unnamed-2) in
+  let here : known.borrow-poly_element_mul_r.new.c ≡ F (get_or (polys src) i []) =
+    known.poly_element_mul_r.ensures.value ∙ ap F (sym (polys-at src i known.element-pv_src.value known.element-pv_src.is)) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
+  rw n_is (vec_mapped-step F src known.args.pv_dst.old cur i known.borrow-poly_element_mul_r.new inv lt here)
+
+pub ntt-vector_mul_r-returns {𝓁} : ntt-vector_mul_r-returns-goal {𝓁}
+ntt-vector_mul_r-returns known =
+  let F : List ℕ → List ℕ = λ f. poly_scalar_mul f 65536 in
+  ap polys known.end-pv_dst
+    ∙ vec_mapped-done F known.args.pv_src.now known.args.pv_dst.old known.loop-i.pv_dst known.loop-i.i known.loop-i.invariant
+        (sym known.requires.unnamed-2) (omega (known.loop-i-test.is, known.len-n_rows.ensures.value, known.requires.unnamed-2))

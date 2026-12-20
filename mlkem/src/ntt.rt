@@ -38,6 +38,7 @@ use crate::key::*;
 
 ghost { use Rattle.fips203.specs.Fips203 as fips };
 ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+ghost { from std.List use map };
 
 //=====================================================
 //  ML-KEM internal high level types
@@ -858,6 +859,7 @@ pub(crate) fn vector_set_zero(pv_src: &mut [PolyElement])
 pub(crate) fn vector_mul_r(pv_src: &[PolyElement], pv_dst: &mut [PolyElement])
     requires { (0 < length pv_src.now) × (length pv_src.now ≤ 4) }
     requires { length pv_dst.old ≡ length pv_src.now }
+    ensures { specs.polys pv_dst.new ≡ map (λ f. fips.poly_scalar_mul f specs.R) (specs.polys pv_src.now) }
 {
     let n_rows = pv_src.len();
 
@@ -868,6 +870,7 @@ pub(crate) fn vector_mul_r(pv_src: &[PolyElement], pv_dst: &mut [PolyElement])
 
 pub(crate) fn vector_ntt(pv_src: &mut [PolyElement])
     requires { (0 < length pv_src.old) × (length pv_src.old ≤ 4) }
+    ensures { specs.polys pv_src.new ≡ fips.vec_NTT (specs.polys pv_src.old) }
 {
     let n_rows = pv_src.len();
 
@@ -879,6 +882,7 @@ pub(crate) fn vector_ntt(pv_src: &mut [PolyElement])
 
 pub(crate) fn vector_intt_and_mul_r(pv_src: &mut [PolyElement])
     requires { (0 < length pv_src.old) × (length pv_src.old ≤ 4) }
+    ensures { specs.polys pv_src.new ≡ map (λ f. fips.poly_scalar_mul f specs.R) (fips.vec_NTTInv (specs.polys pv_src.old)) }
 {
     let n_rows = pv_src.len();
 
