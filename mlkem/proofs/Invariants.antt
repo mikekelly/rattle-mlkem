@@ -14,7 +14,7 @@ from Rattle.mlkem.crate.given use
 from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
     layer_rest, reduced, reduced_below, same_from, zero_below, zeta_at
-from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q, poly_add, poly_scalar_mul
+from Rattle.fips203.specs.Fips203 use MultiplyNTTs, mul_q, poly_add, poly_scalar_mul, poly_sub
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count
 from RattleGenerated.Prelude use ℕ, ◌/◌
@@ -69,20 +69,26 @@ ntt-poly_element_intt_layer_generic = record {
         ≡ iblock_rest now.args.len (zeta_at (now.k + 1)) now.args.len now.start now.pe_src-initial.old.c);
 }
 
--- The in-place loops over coefficients: each writes a coefficient below Q.
+-- The in-place loops over coefficients: each writes a coefficient below Q, the twin's coefficient
+-- of the result; those not yet written are as on entry.
 abbrev pub ntt-poly_element_mul_r {𝓁} : ntt-poly_element_mul_r-given {𝓁, _}
 ntt-poly_element_mul_r = record {
-  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256)
+    × agrees_below now.pe_dst.old.c (poly_scalar_mul now.pe_src.now.c 65536) now.i;
 }
 
 abbrev pub ntt-poly_element_add_in_place {𝓁} : ntt-poly_element_add_in_place-given {𝓁, _}
 ntt-poly_element_add_in_place = record {
-  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256)
+    × agrees_below now.pe_dst.old.c (poly_add now.args.pe_dst.old.c now.pe_src2.now.c) now.i
+    × same_from now.pe_dst.old.c now.args.pe_dst.old.c now.i;
 }
 
 abbrev pub ntt-poly_element_sub_from_in_place {𝓁} : ntt-poly_element_sub_from_in_place-given {𝓁, _}
 ntt-poly_element_sub_from_in_place = record {
-  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256);
+  loop-i = λ now. reduced now.pe_dst.old.c × (length now.pe_dst.old.c ≡ 256)
+    × agrees_below now.pe_dst.old.c (poly_sub now.pe_src1.now.c now.args.pe_dst.old.c) now.i
+    × same_from now.pe_dst.old.c now.args.pe_dst.old.c now.i;
 }
 
 -- The coefficients before i are fixed up (times 1441 · R⁻¹), and the others are as on entry.

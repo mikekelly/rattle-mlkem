@@ -1,0 +1,131 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pointwise ⦃this_target : ThisTarget⦄ where
+
+-- The coefficient-wise kernels of src/ntt.rt against the twin's polynomial arithmetic in ℤ_q:
+-- poly_element_add_in_place (poly_add), poly_element_sub_from_in_place (poly_sub) and
+-- poly_element_mul_r (poly_scalar_mul by R: Montgomery multiplication by R² mod q).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_or, get_or-map_of_lt, length-map, lengths, set
+from std.List use map
+from std.Path use ap, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use add_q, mul_q, poly_add, poly_scalar_mul, poly_sub, sub_q
+from Rattle.mlkem.specs use agrees_below, same_from
+from Rattle.mlkem.crate.proofs.Lemmas use reduced-set
+from Rattle.mlkem.crate.proofs.NttSpec use same_from-set
+from Rattle.mlkem.crate.proofs.Multiply use zip_with-at, zip_with-length
+from Rattle.mlkem.crate.proofs.Encoding use agrees-all, agrees-set, get_or-of-at
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_mul_r-loop-i-preserved-goal, ntt-poly_element_mul_r-returns-goal,
+    ntt-poly_element_add_in_place-loop-i-preserved-goal, ntt-poly_element_add_in_place-returns-goal,
+    ntt-poly_element_sub_from_in_place-loop-i-preserved-goal, ntt-poly_element_sub_from_in_place-returns-goal
+
+-- Montgomery multiplication by RSQR = R² mod q = 1353 is multiplication by R.
+pub mul_r-eq : (v : ℕ) → mul_q (mul_q v 1353) 169 ≡ mul_q v 65536
+mul_r-eq v = omega
+
+pub ntt-poly_element_mul_r-loop-i-preserved {𝓁} : ntt-poly_element_mul_r-loop-i-preserved-goal {𝓁}
+ntt-poly_element_mul_r-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let c = known.loop-i.pe_dst-c in
+  let S = known.args.pe_src.now.c in
+  let G : ℕ → ℕ = λ v. mul_q v 65536 in
+  let s = known.element-pe_src-c.value in
+  let r = known.mont_mul.result in
+  let here : r ≡ get_or (map G S) i 0 =
+    known.mont_mul.ensures.residue ∙ mul_r-eq s ∙ ap G (sym (get_or-of-at S i s known.element-pe_src-c.is))
+      ∙ sym (get_or-map_of_lt S 0 0 i G (omega (known.loop-i-test.is, known.ranges.pe_src-c-length))) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 = rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  rw n_is
+    ( reduced-set c i r inv.0 known.mont_mul.ensures.value
+    , grind (inv.1, lengths)
+    , agrees-set c (map G S) i r inv.2 here
+    )
+
+pub ntt-poly_element_mul_r-returns {𝓁} : ntt-poly_element_mul_r-returns-goal {𝓁}
+ntt-poly_element_mul_r-returns known =
+  let inv = known.loop-i.invariant in
+  let S = known.args.pe_src.now.c in
+  let G : ℕ → ℕ = λ v. mul_q v 65536 in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let agree : agrees_below known.loop-i.pe_dst-c (map G S) 256 = subst (λ n. agrees_below known.loop-i.pe_dst-c (map G S) n) all_i inv.2 in
+  ap (λ q. q.c) known.end-pe_dst
+    ∙ agrees-all known.loop-i.pe_dst-c (map G S) 256 agree inv.1 (length-map S G ∙ known.ranges.pe_src-c-length)
+
+pub ntt-poly_element_add_in_place-loop-i-preserved {𝓁} : ntt-poly_element_add_in_place-loop-i-preserved-goal {𝓁}
+ntt-poly_element_add_in_place-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let c = known.loop-i.pe_dst-c in
+  let D0 = known.args.pe_dst.old.c in
+  let S = known.args.pe_src2.now.c in
+  let d = known.element-pe_dst-c.value in
+  let s = known.element-pe_src2-c.value in
+  let r = known.mod_add.result in
+  let d_at : get_or D0 i 0 ≡ d = get_or-of-at D0 i d (inv.3 i d (omega) known.element-pe_dst-c.is) in
+  let s_at : get_or S i 0 ≡ s = get_or-of-at S i s known.element-pe_src2-c.is in
+  let here : r ≡ get_or (poly_add D0 S) i 0 =
+    known.mod_add.ensures.residue ∙ ap (λ v. add_q v s) (sym d_at) ∙ ap (add_q (get_or D0 i 0)) (sym s_at)
+      ∙ sym (zip_with-at add_q D0 S i (omega (known.loop-i-test.is, known.ranges.pe_dst-c-length))
+          (omega (known.loop-i-test.is, known.ranges.pe_src2-c-length))) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 = rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  rw n_is
+    ( reduced-set c i r inv.0 known.mod_add.ensures.value
+    , grind (inv.1, lengths)
+    , agrees-set c (poly_add D0 S) i r inv.2 here
+    , same_from-set c D0 i r inv.3
+    )
+
+pub ntt-poly_element_add_in_place-returns {𝓁} : ntt-poly_element_add_in_place-returns-goal {𝓁}
+ntt-poly_element_add_in_place-returns known =
+  let inv = known.loop-i.invariant in
+  let D0 = known.args.pe_dst.old.c in
+  let S = known.args.pe_src2.now.c in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let agree : agrees_below known.loop-i.pe_dst-c (poly_add D0 S) 256 =
+    subst (λ n. agrees_below known.loop-i.pe_dst-c (poly_add D0 S) n) all_i inv.2 in
+  let len : length (poly_add D0 S) ≡ 256 =
+    zip_with-length add_q D0 S (known.ranges.pe_dst-c-length ∙ sym known.ranges.pe_src2-c-length) ∙ known.ranges.pe_dst-c-length in
+  ap (λ q. q.c) known.end-pe_dst ∙ agrees-all known.loop-i.pe_dst-c (poly_add D0 S) 256 agree inv.1 len
+
+pub ntt-poly_element_sub_from_in_place-loop-i-preserved {𝓁} : ntt-poly_element_sub_from_in_place-loop-i-preserved-goal {𝓁}
+ntt-poly_element_sub_from_in_place-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let c = known.loop-i.pe_dst-c in
+  let D0 = known.args.pe_dst.old.c in
+  let S = known.args.pe_src1.now.c in
+  let d = known.element-pe_dst-c.value in
+  let s = known.element-pe_src1-c.value in
+  let r = known.mod_sub.result in
+  let d_at : get_or D0 i 0 ≡ d = get_or-of-at D0 i d (inv.3 i d (omega) known.element-pe_dst-c.is) in
+  let s_at : get_or S i 0 ≡ s = get_or-of-at S i s known.element-pe_src1-c.is in
+  let here : r ≡ get_or (poly_sub S D0) i 0 =
+    known.mod_sub.ensures.residue ∙ ap (λ v. sub_q v d) (sym s_at) ∙ ap (sub_q (get_or S i 0)) (sym d_at)
+      ∙ sym (zip_with-at sub_q S D0 i (omega (known.loop-i-test.is, known.ranges.pe_src1-c-length))
+          (omega (known.loop-i-test.is, known.ranges.pe_dst-c-length))) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 = rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  rw n_is
+    ( reduced-set c i r inv.0 known.mod_sub.ensures.value
+    , grind (inv.1, lengths)
+    , agrees-set c (poly_sub S D0) i r inv.2 here
+    , same_from-set c D0 i r inv.3
+    )
+
+pub ntt-poly_element_sub_from_in_place-returns {𝓁} : ntt-poly_element_sub_from_in_place-returns-goal {𝓁}
+ntt-poly_element_sub_from_in_place-returns known =
+  let inv = known.loop-i.invariant in
+  let D0 = known.args.pe_dst.old.c in
+  let S = known.args.pe_src1.now.c in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let agree : agrees_below known.loop-i.pe_dst-c (poly_sub S D0) 256 =
+    subst (λ n. agrees_below known.loop-i.pe_dst-c (poly_sub S D0) n) all_i inv.2 in
+  let len : length (poly_sub S D0) ≡ 256 =
+    zip_with-length sub_q S D0 (known.ranges.pe_src1-c-length ∙ sym known.ranges.pe_dst-c-length) ∙ known.ranges.pe_src1-c-length in
+  ap (λ q. q.c) known.end-pe_dst ∙ agrees-all known.loop-i.pe_dst-c (poly_sub S D0) 256 agree inv.1 len

@@ -437,14 +437,18 @@ fn montgomery_reduce_and_add_poly_element_accumulator_to_poly_element(
     }
 }
 
-fn poly_element_mul_r(pe_src: &PolyElement, pe_dst: &mut PolyElement) {
+fn poly_element_mul_r(pe_src: &PolyElement, pe_dst: &mut PolyElement)
+    ensures { pe_dst.new.c ≡ fips.poly_scalar_mul pe_src.now.c specs.R }
+{
     for i in 0usize..MLWE_POLYNOMIAL_COEFFICIENTS {
         pe_dst.c[i] = mont_mul(
             pe_src.c[i] as u32, RSQR, RSQR_TIMES_NEG_Q_INV_MOD_R ) as u16;
     }
 }
 
-pub(crate) fn poly_element_add_in_place(pe_src2: &PolyElement, pe_dst: &mut PolyElement) {
+pub(crate) fn poly_element_add_in_place(pe_src2: &PolyElement, pe_dst: &mut PolyElement)
+    ensures { pe_dst.new.c ≡ fips.poly_add pe_dst.old.c pe_src2.now.c }
+{
     for i in 0usize..MLWE_POLYNOMIAL_COEFFICIENTS {
         pe_dst.c[i] = mod_add( pe_dst.c[i] as u32, pe_src2.c[i] as u32 ) as u16;
     }
@@ -453,7 +457,9 @@ pub(crate) fn poly_element_add_in_place(pe_src2: &PolyElement, pe_dst: &mut Poly
 pub(crate) fn poly_element_sub_from_in_place(
     pe_src1: &PolyElement,
     pe_dst: &mut PolyElement,
-) {
+)
+    ensures { pe_dst.new.c ≡ fips.poly_sub pe_src1.now.c pe_dst.old.c }
+{
     for i in 0usize..MLWE_POLYNOMIAL_COEFFICIENTS {
         pe_dst.c[i] = mod_sub( pe_src1.c[i] as u32, pe_dst.c[i] as u32 ) as u16;
     }
