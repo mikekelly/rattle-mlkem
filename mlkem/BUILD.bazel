@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "//fips203",
         "@rattle//library/std",
+        "@rattle_sha3//fips202",
         "@rattle_sha3//sha3",
     ],
     visibility = ["//visibility:public"],

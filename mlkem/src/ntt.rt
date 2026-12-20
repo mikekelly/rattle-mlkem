@@ -500,6 +500,12 @@ pub(crate) fn poly_element_compress_and_encode(
 )
     requires { (0 < n_bits_per_coefficient) × (n_bits_per_coefficient ≤ 12) }
     requires room { n_bits_per_coefficient * 32 ≤ length pb_dst.old }
+    ensures compressed {
+        n_bits_per_coefficient < 12 → take (32 * n_bits_per_coefficient) pb_dst.new
+            ≡ fips.ByteEncode n_bits_per_coefficient (fips.poly_Compress n_bits_per_coefficient pe_src.now.c)
+    }
+    ensures uncompressed { n_bits_per_coefficient ≡ 12 → take 384 pb_dst.new ≡ fips.ByteEncode 12 pe_src.now.c }
+    ensures rest { drop (32 * n_bits_per_coefficient) pb_dst.new ≡ drop (32 * n_bits_per_coefficient) pb_dst.old }
 {
     let mut cb_dst_written: usize = 0;
     let mut accumulator: u32 = 0;

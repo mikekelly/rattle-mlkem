@@ -1,0 +1,158 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Encode ⦃this_target : ThisTarget⦄ where
+
+-- Answers for poly_element_compress_and_encode's functional contract (src/ntt.rt): the bytes
+-- written are the twin's ByteEncode_d of the coefficients, compressed for d < 12.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use drop-drop, get_elem?, get_or, length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from native.Bits use mul-two-pow-lt-two-pow, two-pow-pos
+from native.Nat use mod-lt
+from RattleLanguage.Target use address_space
+from Rattle.fips203.specs.Fips203 use ByteEncode, ByteEncode_i, ByteEncode_j, BytesToBits, m
+from Rattle.mlkem.specs use compressed
+from Rattle.mlkem.crate.proofs.Lemmas use mask_bound, mul_next_le
+from Rattle.mlkem.crate.proofs.Encoding use
+    BEi-snoc, BitsToBytes-BytesToBits, BytesToBits-append, BytesToBits-le, BytesToBits-nil, bytes-take,
+    compressed-lt, encode-compress, encode-done, encode-step, get_or-of-at, mask_eq, or_shift_eq, twin-coef-12, twin-coef-compress, write4
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_compress_and_encode-loop-i-init-goal,
+    ntt-poly_element_compress_and_encode-loop-i-preserved-goal,
+    ntt-poly_element_compress_and_encode-returns-clause-compressed-goal,
+    ntt-poly_element_compress_and_encode-returns-clause-uncompressed-goal
+
+pub ntt-poly_element_compress_and_encode-loop-i-init {𝓁} : ntt-poly_element_compress_and_encode-loop-i-init-goal {𝓁}
+ntt-poly_element_compress_and_encode-loop-i-init known =
+  (omega, omega, omega, omega, ap (λ l. l ++ []) BytesToBits-nil, refl)
+
+pub ntt-poly_element_compress_and_encode-loop-i-preserved {𝓁} : ntt-poly_element_compress_and_encode-loop-i-preserved-goal {𝓁}
+ntt-poly_element_compress_and_encode-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let c = known.args.pe_src.now.c in
+  let F = compressed d c in
+  let i = known.loop-i.i in
+  let na = known.loop-i.n_bits_in_accumulator in
+  let acc = known.loop-i.accumulator in
+  let cb = known.loop-i.cb_dst_written in
+  let P = known.loop-i.pb_dst in
+  let coef = known.if-n_bits_per_coefficient-lt12.coefficient in
+  let k = known.min-n_bits_to_encode.result in
+  let x = known.element-pe_src-c.value in
+  let x_ok : x < 3329 = known.ranges.pe_src-invariant.reduced i x known.element-pe_src-c.is in
+  let x_at : get_or c i 0 ≡ x = get_or-of-at c i x known.element-pe_src-c.is in
+  let i_lt : i < length c = omega (known.loop-i-test.is, known.ranges.pe_src-c-length) in
+  -- The coefficient is the twin's coefficient i of the compressed polynomial.
+  let coef_ok : (coef < 2 ^ d) × (get_or F i 0 % m d ≡ coef) =
+    elim known.if-n_bits_per_coefficient-lt12.branch [
+      inl way ↦
+        let r = encode-compress d way.coefficient-4.result way.coefficient-3.result way.coefficient-2.result
+          way.multiplication.result x known.requires.unnamed-1.0 way.if-n_bits_per_coefficient-lt12.is x_ok
+          way.coefficient-4.is way.coefficient-3.is way.coefficient-2.is (way.multiplication.is ∙ ap (λ v. v * 2580335) known.coefficient.is) in
+        ( rw way.coefficient-is r.0
+        , twin-coef-compress d c i x way.if-n_bits_per_coefficient-lt12.is i_lt x_at ∙ sym (way.coefficient-is ∙ r.1) )
+    | inr way ↦
+        let twelve : d ≡ 12 = omega (known.requires.unnamed-1.1, way.if-n_bits_per_coefficient-lt12.is) in
+        let is_x : coef ≡ x = way.coefficient-is ∙ known.coefficient.is in
+        ( rw (twelve, is_x) (omega x_ok)
+        , rw twelve (twin-coef-12 c i x x_at x_ok) ∙ sym is_x )
+    ] in
+  let k_is : k ≡ min d (32 - na) = known.min-n_bits_to_encode.ensures.value in
+  let k_le : k ≤ d = grind k_is in
+  let k_fit : na + k ≤ 32 = grind (k_is, inv.0) in
+  let bits_is : known.bits_to_encode.result ≡ coef % 2 ^ k =
+    known.bits_to_encode.is ∙ mask_eq coef k (omega (k_le, known.requires.unnamed-1.1)) in
+  let acc_is : known.accumulator.result ≡ acc + coef % 2 ^ k * 2 ^ na =
+    known.accumulator.is ∙ ap (λ b. bit_or acc ((b * 2 ^ na) % 2 ^ 32)) bits_is
+      ∙ or_shift_eq acc (coef % 2 ^ k) na inv.3
+          (mul-two-pow-lt-two-pow k na 32 (coef % 2 ^ k) (mod-lt coef (two-pow-pos k)) (omega k_fit)) in
+  let step = encode-step na acc d coef k inv.3 coef_ok.0 k_le in
+  let T = BytesToBits (take cb P) in
+  let n_is : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is)) in
+  let i_suc : i + 1 ≡ suc i = omega in
+  let i_zero : 0 + i ≡ i = omega in
+  let snoc : ByteEncode_i (i + 1) d 0 F ≡ ByteEncode_i i d 0 F ++ ByteEncode_j d coef =
+    ap (λ n. ByteEncode_i n d 0 F) i_suc ∙ BEi-snoc i d 0 F
+      ∙ ap (λ v. ByteEncode_i i d 0 F ++ ByteEncode_j d v) (ap (λ j. get_or F j 0 % m d) i_zero ∙ coef_ok.1) in
+  let A2 = acc + coef % 2 ^ k * 2 ^ na in
+  let R = ByteEncode_j (d - k) (coef / 2 ^ k) in
+  let grown : T ++ (ByteEncode_j (na + k) A2 ++ R) ≡ ByteEncode_i (i + 1) d 0 F =
+    ap (λ l. T ++ l) (sym step.0) ∙ sym (append_assoc T (ByteEncode_j na acc) (ByteEncode_j d coef))
+      ∙ ap (λ l. l ++ ByteEncode_j d coef) inv.4 ∙ sym snoc in
+  let na_is : known.n_bits_in_accumulator.result ≡ na + k = known.n_bits_in_accumulator.is in
+  elim known.if-n_bits_in_accumulator-eq32.branch [
+    inl way ↦
+      let full : na + k ≡ 32 = sym na_is ∙ way.if-n_bits_in_accumulator-eq32.is in
+      let L = way.to_le_bytes.result in
+      let L_is = way.to_le_bytes.ensures.value in
+      let four : length L ≡ 4 = rw L_is refl in
+      let rows : i * d + d ≤ 256 * d = mul_next_le i d 256 known.loop-i-test.is in
+      let fits : cb + 4 ≤ length P =
+        omega (inv.1, full, k_le, rows, known.requires.room, known.loop-i.pb_dst-keeps_length) in
+      let P2_is : way.borrow-index.new ≡ (take cb (take (cb + 4) P) ++ L) ++ drop (cb + 4) P =
+        way.index.ensures.value.1
+          ∙ ap (λ l. (take cb (take (cb + 4) P) ++ l) ++ drop (cb + 4) P) way.copy_from_slice.ensures.value in
+      let w = write4 P L cb fits four in
+      let bits_new : BytesToBits (take (cb + 4) way.borrow-index.new) ≡ T ++ ByteEncode_j (na + k) A2 =
+        ap (λ l. BytesToBits (take (cb + 4) l)) P2_is ∙ ap BytesToBits w.0 ∙ BytesToBits-append (take cb P) L
+          ∙ ap (λ l. T ++ l) (ap BytesToBits L_is ∙ BytesToBits-le 4 known.accumulator.result
+              ∙ ap (λ n. ByteEncode_j n known.accumulator.result) (sym full) ∙ ap (ByteEncode_j (na + k)) acc_is) in
+      let drop_new : drop (cb + 4) way.borrow-index.new ≡ drop (cb + 4) known.args.pb_dst.old =
+        ap (drop (cb + 4)) P2_is ∙ w.1 ∙ sym (drop-drop 4 cb P) ∙ ap (drop 4) inv.5
+          ∙ drop-drop 4 cb known.args.pb_dst.old in
+      rw (way.pb_dst-is, way.cb_dst_written-is, way.cb_dst_written.is, way.accumulator-is, way.accumulator-2.is,
+          way.n_bits_in_accumulator-is, known.n_bits_in_coefficient.is, n_is)
+        ( omega (k_le, known.requires.unnamed-1.1)
+        , omega (inv.1, full, k_le)
+        , omega (inv.2)
+        , step.2
+        , ap (λ l. l ++ R) bits_new ∙ append_assoc T (ByteEncode_j (na + k) A2) R ∙ grown
+        , drop_new )
+  | inr way ↦
+      let not_full : ¬ (na + k ≡ 32) = λ e. way.if-n_bits_in_accumulator-eq32.is (na_is ∙ e) in
+      let all : k ≡ d = grind (k_is, not_full, inv.0) in
+      let gone : d - k ≡ 0 = omega all in
+      let none : R ≡ [] = ap (λ n. ByteEncode_j n (coef / 2 ^ k)) gone in
+      rw (way.pb_dst-is, way.cb_dst_written-is, way.accumulator-is, way.n_bits_in_accumulator-is, na_is, n_is)
+        ( omega (k_fit, not_full)
+        , omega (inv.1, all)
+        , inv.2
+        , rw acc_is step.1
+        , ap (λ v. T ++ ByteEncode_j (na + k) v) acc_is
+            ∙ ap (λ l. T ++ l) (sym (append-nil (ByteEncode_j (na + k) A2)) ∙ ap (λ r. ByteEncode_j (na + k) A2 ++ r) (sym none))
+            ∙ grown
+        , inv.5 )
+  ]
+
+pub ntt-poly_element_compress_and_encode-returns-clause-compressed {𝓁} :
+  ntt-poly_element_compress_and_encode-returns-clause-compressed-goal {𝓁}
+ntt-poly_element_compress_and_encode-returns-clause-compressed known small =
+  let d = known.args.n_bits_per_coefficient in
+  let c = known.args.pe_src.now.c in
+  let P = known.loop-i.pb_dst in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let cb_is : known.loop-i.cb_dst_written ≡ 32 * d = omega known.prove-3 in
+  let r = encode-done P known.loop-i.cb_dst_written d known.loop-i.accumulator known.loop-i.n_bits_in_accumulator
+    known.loop-i.i (compressed d c) known.ranges-loop-i.pb_dst-items known.prove-2 all_i known.loop-i.invariant.4 in
+  ap (take (32 * d)) known.end-pb_dst ∙ ap (λ n. take n P) (sym cb_is) ∙ r ∙ ap (ByteEncode d) (compressed-lt d c small)
+
+pub ntt-poly_element_compress_and_encode-returns-clause-uncompressed {𝓁} :
+  ntt-poly_element_compress_and_encode-returns-clause-uncompressed-goal {𝓁}
+ntt-poly_element_compress_and_encode-returns-clause-uncompressed known twelve =
+  let d = known.args.n_bits_per_coefficient in
+  let c = known.args.pe_src.now.c in
+  let P = known.loop-i.pb_dst in
+  let all_i : known.loop-i.i ≡ 256 = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let cb_is : known.loop-i.cb_dst_written ≡ 384 = omega (known.prove-3, twelve) in
+  let r = encode-done P known.loop-i.cb_dst_written d known.loop-i.accumulator known.loop-i.n_bits_in_accumulator
+    known.loop-i.i (compressed d c) known.ranges-loop-i.pb_dst-items known.prove-2 all_i known.loop-i.invariant.4 in
+  let r12 : take known.loop-i.cb_dst_written P ≡ ByteEncode 12 (compressed 12 c) =
+    subst (λ e. take known.loop-i.cb_dst_written P ≡ ByteEncode e (compressed e c)) twelve r in
+  ap (take 384) known.end-pb_dst ∙ ap (λ n. take n P) (sym cb_is) ∙ r12

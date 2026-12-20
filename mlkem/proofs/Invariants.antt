@@ -11,8 +11,9 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_compress_and_encode-given, ntt-poly_element_decode_and_decompress-given,
     ntt-matrix_vector_mont_mul_and_add-given, ntt-vector_mont_dot_product-given,
     ntt-poly_element_sample_ntt_from_shake128-given, ntt-poly_element_sample_cbd_from_bytes-given
-from Rattle.mlkem.specs use acc_le, acc_partial, digits_le2, reduced, reduced_below, zero_below
-from RattleGenerated.Prelude use length, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
+from Rattle.mlkem.specs use acc_le, acc_partial, compressed, digits_le2, reduced, reduced_below, zero_below
+from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits
+from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
 abbrev pub common-wipe_slice {𝓁} : common-wipe_slice-given {𝓁, _}
 common-wipe_slice = record {
@@ -88,11 +89,17 @@ ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element = record 
 }
 
 -- The bits of the first i coefficients are in the output or the accumulator, which is never full.
+-- The bits written and those in the accumulator are those of the first i coefficients, as
+-- ByteEncode_d lists them; the bytes from cb_dst_written on are as on entry.
 abbrev pub ntt-poly_element_compress_and_encode {𝓁} : ntt-poly_element_compress_and_encode-given {𝓁, _}
 ntt-poly_element_compress_and_encode = record {
   loop-i = λ now. (now.n_bits_in_accumulator < 32)
     × (now.cb_dst_written * 8 + now.n_bits_in_accumulator ≡ now.i * now.args.n_bits_per_coefficient)
-    × (now.cb_dst_written % 4 ≡ 0);
+    × (now.cb_dst_written % 4 ≡ 0)
+    × (now.accumulator < 2 ^ now.n_bits_in_accumulator)
+    × (BytesToBits (take now.cb_dst_written now.pb_dst.old) ++ ByteEncode_j now.n_bits_in_accumulator now.accumulator
+        ≡ ByteEncode_i now.i now.args.n_bits_per_coefficient 0 (compressed now.args.n_bits_per_coefficient now.pe_src.now.c))
+    × (drop now.cb_dst_written now.pb_dst.old ≡ drop now.cb_dst_written now.args.pb_dst.old);
 }
 
 -- The first i coefficients' bits have been read, and some more in the coefficient being built.

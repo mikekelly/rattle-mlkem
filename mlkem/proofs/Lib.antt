@@ -8,6 +8,8 @@ from Rattle.mlkem.crate.proofs.Lemmas use
     acc_le-grow, acc_le-mono, acc_le-of-all_zero, acc_le-set0, acc_le-zero, all_zero-of-zero_below, reduced-replicate, reduced-set, zero_below-set
 
 pub mod Lemmas
+pub mod Encoding
+pub mod Encode
 pub mod Common
 pub mod Tables
 pub mod Ntt

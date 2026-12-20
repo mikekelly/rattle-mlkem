@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from native.List use get_elem?
+from Rattle.fips203.specs.Fips203 use poly_Compress
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
 -- The constants of SymCrypt's ntt.rs, as numbers.
@@ -90,3 +91,8 @@ rows_of p = elim p [ Params.MlKem768 ↦ 3 | Params.MlKem1024 ↦ 4 ]
 -- The size of a ciphertext: u's n_rows polynomials with d_u bits a coefficient, and v's with d_v.
 abbrev pub ciphertext_size : InternalParams → ℕ
 ciphertext_size p = p.n_rows * p.n_bits_of_u * 32 + p.n_bits_of_v * 32
+
+-- The coefficients that poly_element_compress_and_encode encodes: Compress_d of each for d < 12
+-- (FIPS 203's Compress_d), and the coefficients themselves for d = 12.
+abbrev pub compressed : ℕ → List ℕ → List ℕ
+compressed d c = cond (ltb d 12) (poly_Compress d c) c
