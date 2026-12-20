@@ -28,6 +28,7 @@ pub(crate) fn wipe_slice(pb_dst: &mut [u8])
 
 pub(crate) fn wipe_slice_u16(pb_dst: &mut [u16])
     ensures { specs.all_zero pb_dst.new }
+    ensures same_length { length pb_dst.new ≡ length pb_dst.old }
 {
     let mut i = 0;
     while i < pb_dst.len() {

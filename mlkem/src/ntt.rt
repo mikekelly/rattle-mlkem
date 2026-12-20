@@ -861,6 +861,7 @@ pub(crate) fn vector_mont_dot_product(
 
 pub(crate) fn vector_set_zero(pv_src: &mut [PolyElement])
     requires { (0 < length pv_src.old) × (length pv_src.old ≤ 4) }
+    ensures { specs.polys pv_src.new ≡ fips.vec_zero (length pv_src.old) }
 {
     let n_rows = pv_src.len();
 

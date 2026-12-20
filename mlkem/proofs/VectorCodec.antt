@@ -19,10 +19,14 @@ from Rattle.mlkem.types use key-PolyElement as PolyElementValue
 from Rattle.mlkem.specs use compressed, decoded, encoded_prefix, polys, rows_done
 from Rattle.mlkem.crate.proofs.Encoding use compressed-lt, decoded-ge, decoded-lt
 from Rattle.mlkem.crate.proofs.Matrix use of_fn-at, of_fn-length, rows_done-step
-from native.List use ext_get_or
+from native.List use ext_get_or, get_or-replicate, length-replicate, replicate
+from Rattle.fips203.specs.Fips203 use poly_zero, vec_zero
+from Rattle.mlkem.specs use all_zero
+from Rattle.mlkem.crate.proofs.Vectors use zero-at
 from Rattle.mlkem.crate.proofs.Lemmas use mul_next_le
 from Rattle.mlkem.crate.proofs.Vectors use polys-at
 from Rattle.mlkem.crate.needs use
+    ntt-vector_set_zero-loop-i-preserved-goal, ntt-vector_set_zero-returns-goal,
     ntt-vector_decode_and_decompress-loop-i-preserved-goal,
     ntt-vector_decode_and_decompress-returns-clause-decompressed-goal,
     ntt-vector_decode_and_decompress-returns-clause-decoded-goal,
@@ -218,3 +222,32 @@ ntt-vector_decode_and_decompress-returns-clause-decoded known twelve _ =
   ap polys known.end-pv_dst ∙ all12
     ∙ of_fn-ext n (λ r. decoded 12 (drop (r * 12 * 32) B)) (λ r. ByteDecode 12 (take (32 * 12) (drop (32 * 12 * r) B)))
         (λ r. let e : r * 12 * 32 ≡ 32 * 12 * r = omega in ap (λ m. ByteDecode 12 (take 384 (drop m B))) e)
+
+-- vector_set_zero: each polynomial is the twin's zero polynomial.
+pub all_zero-replicate : (xs : List ℕ) → all_zero xs → length xs ≡ 256 → xs ≡ replicate 256 0
+all_zero-replicate xs zeros len =
+  ext_get_or 0 xs (replicate 256 0) (len ∙ sym (length-replicate {A = ℕ} 256 0))
+    (λ k lt. zero-at xs k zeros lt ∙ sym (get_or-replicate {A = ℕ} 0 0 256 (omega (lt, len))))
+
+pub ntt-vector_set_zero-loop-i-preserved {𝓁} : ntt-vector_set_zero-loop-i-preserved-goal {𝓁}
+ntt-vector_set_zero-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let n = length known.args.pv_src.old in
+  let lt_n : i < n = omega (known.loop-i-test.is, known.len-n_rows.ensures.value) in
+  let new = known.borrow-wipe_slice_u16.new in
+  let len : length new ≡ 256 = known.wipe_slice_u16.ensures.same_length ∙ known.ranges-pv_src-c.value-length in
+  let here : new ≡ get_or (vec_zero n) i [] =
+    all_zero-replicate new known.wipe_slice_u16.ensures.value len ∙ sym (get_or-replicate poly_zero [] n lt_n) in
+  let lt : i < length known.loop-i.pv_src = omega (lt_n, known.loop-i.pv_src-keeps_length) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
+  rw next (rows_done-step known.loop-i.pv_src known.args.pv_src.old (vec_zero n) i (record { c = new }) inv lt here)
+
+pub ntt-vector_set_zero-returns {𝓁} : ntt-vector_set_zero-returns-goal {𝓁}
+ntt-vector_set_zero-returns known =
+  let n = length known.args.pv_src.old in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
+  let done = subst (λ m. rows_done known.loop-i.pv_src known.args.pv_src.old (vec_zero n) m) all_i known.loop-i.invariant in
+  ap polys known.end-pv_src
+    ∙ rows_done-all known.loop-i.pv_src known.args.pv_src.old (vec_zero n) n done refl (length-replicate n poly_zero)
