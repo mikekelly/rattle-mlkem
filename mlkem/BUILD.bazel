@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "mlkem",
     deps = [
+        "//fips203",
         "@rattle//library/std",
         "@rattle_sha3//sha3",
     ],

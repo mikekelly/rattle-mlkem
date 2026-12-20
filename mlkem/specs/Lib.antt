@@ -10,6 +10,11 @@ from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHash
 abbrev pub Q : ℕ
 Q = 3329
 
+-- R⁻¹ mod Q, for the Montgomery divisor R = 2^16: 2^16 · 169 = 3327 · 3329 + 1, so
+-- R · 169 ≡ 1 (mod Q), and a Montgomery product a · b · R⁻¹ is a · b · 169 mod Q.
+abbrev pub R_INV : ℕ
+R_INV = 169
+
 -- MAX_COEFF_PRODUCT = (Q - 1) * (Q - 1)
 abbrev pub MAX_COEFF_PRODUCT : ℕ
 MAX_COEFF_PRODUCT = 11075584

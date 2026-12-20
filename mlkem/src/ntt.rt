@@ -36,6 +36,8 @@ use crate::common::*;
 use crate::hash;
 use crate::key::*;
 
+ghost { use Rattle.fips203.specs.Fips203 as fips };
+
 //=====================================================
 //  ML-KEM internal high level types
 //
@@ -204,6 +206,7 @@ const ZETA_TWO_TIMES_BIT_REV_PLUS_1_TIMES_R: [u16; 128] = [
 fn mod_reduce(a: u32) -> u32
     requires { a < 2 * specs.Q }
     ensures { result < specs.Q }
+    ensures residue { result ≡ a % fips.q }
 {
     // In the comments below, we manipulate unbounded integers.
     // res = a - Q
@@ -221,6 +224,7 @@ fn mod_reduce(a: u32) -> u32
 fn mod_add(a: u32, b: u32) -> u32
     requires { (a < specs.Q) × (b < specs.Q) }
     ensures { result < specs.Q }
+    ensures residue { result ≡ fips.add_q a b }
 {
     mod_reduce(a + b)
 }
@@ -229,6 +233,7 @@ fn mod_add(a: u32, b: u32) -> u32
 fn mod_sub(a: u32, b: u32) -> u32
     requires { (a < specs.Q) × (b < specs.Q) }
     ensures { result < specs.Q }
+    ensures residue { result ≡ fips.sub_q a b }
 {
     // In the comments below, we manipulate unbounded integers.
     // res = a - b
@@ -247,6 +252,7 @@ fn mont_mul(a: u32, b: u32, b_mont: u32) -> u32
     requires { (a < specs.Q) × (b < specs.Q) }
     requires mont { (b_mont ≤ 65535) × (b_mont ≡ (b * 3327) % 65536) }
     ensures { result < specs.Q }
+    ensures residue { result ≡ fips.mul_q (fips.mul_q a b) specs.R_INV }
 {
     let mut res = a * b;
     let inv = (a * b_mont) & RMASK;
