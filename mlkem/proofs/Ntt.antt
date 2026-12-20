@@ -16,7 +16,7 @@ from native.List use
     elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.mlkem.crate.proofs.Lemmas use
-    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
+    acc_bound-even, acc_bound-le, acc_bound-odd, acc_le-grow, acc_le-zero, compress_q, reduced-of-reduced_below, mask_bound, or_shift_bound, compress_q-small, one-shift, two-pow-next, acc_partial-done, acc_partial-step, acc_partial-unchanged, block_next, block_step,
     coeff_lt, first_step, first_step-bound, intt_blocks, intt_next, mont_exact
 from Rattle.mlkem.crate.proofs.Tables use zeta_lt_q
 from native.Bits use bit_and-two-pow-sub-one, bit_laws, two-pow-le-two-pow
@@ -51,7 +51,8 @@ from Rattle.mlkem.crate.needs use
     ntt-poly_element_decode_and_decompress-loop-n_bits_per_coefficient-preserved-goal,
     ntt-poly_element_decode_and_decompress-overflow_mul-coefficient-goal,
     ntt-matrix_vector_mont_mul_and_add-loop-j-preserved-goal,
-    ntt-vector_mont_dot_product-loop-i-preserved-goal
+    ntt-vector_mont_dot_product-loop-i-preserved-goal,
+    ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal
 
 pub ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c {𝓁} : ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c-goal {𝓁}
 ntt-poly_element_ntt_layer_generic-in_bounds-pe_src-c known =
@@ -340,3 +341,9 @@ ntt-vector_mont_dot_product-loop-i-preserved known =
   let next : (known.loop-i.i + 1) % address_space known.target ≡ known.loop-i.i + 1 =
     rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range, known.wide_words.address_space)) in
   (new_len, rw next grown)
+
+pub ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst {𝓁} :
+  ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal {𝓁}
+ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst known =
+  let inv = known.loop-i.invariant in
+  record { reduced = reduced-of-reduced_below known.loop-i.pe_dst-c known.loop-i.i inv.4 (omega (inv.5, known.loop-i-test.is)) }

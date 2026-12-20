@@ -18,7 +18,7 @@ from native.Nat use
 from native.Bits use
     bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or, mul-two-pow-lt-two-pow, two-pow-le-two-pow, two-pow-pos,
     two-pow-lt-two-pow
-from Rattle.mlkem.specs use acc_bound, acc_grows, acc_le, acc_partial, all_zero, reduced, zero_below
+from Rattle.mlkem.specs use acc_bound, acc_grows, acc_le, acc_partial, all_zero, reduced, reduced_below, zero_below
 
 pub reduced-set : (xs : List ℕ) (i v : ℕ) → reduced xs → v < 3329 → reduced (set xs i v)
 reduced-set xs i v all small j w at =
@@ -299,3 +299,23 @@ acc_le-grow old new m ok grows lengths_eq k b at_b =
 
 pub acc_le-of-all_zero : (xs : List ℕ) → all_zero xs → acc_le xs 0
 acc_le-of-all_zero xs zeros k v at = rw (zeros k v at) (omega)
+
+pub reduced_below-zero : (xs : List ℕ) → reduced_below xs 0
+reduced_below-zero xs j v below at = absurd (omega below)
+
+pub reduced_below-keep : (xs : List ℕ) (i v : ℕ) → reduced_below xs i → reduced_below (set xs i v) i
+reduced_below-keep xs i v before j w below at =
+  elim (at_set xs i j v at) [
+    inl same ↦ absurd (omega (below, same.0))
+  | inr other ↦ before j w below other.1
+  ]
+
+pub reduced_below-take : (xs : List ℕ) (i v : ℕ) → reduced_below xs i → v < 3329 → reduced_below (set xs i v) (i + 1)
+reduced_below-take xs i v before small j w below at =
+  elim (at_set xs i j v at) [
+    inl same ↦ grind_qf only (same.1, small)
+  | inr other ↦ before j w (omega (below, other.0)) other.1
+  ]
+
+pub reduced-of-reduced_below : (xs : List ℕ) (n : ℕ) → reduced_below xs n → length xs ≤ n → reduced xs
+reduced-of-reduced_below xs n before long j w at = before j w (omega (at_bound xs j at, long)) at
