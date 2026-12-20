@@ -89,7 +89,7 @@ also have functional contracts that cite the FIPS 203 twin (`fips203/specs/Fips2
 `poly_element_sample_cbd_from_bytes`, the NTT and INTT layers, `poly_element_ntt`,
 `poly_element_intt_and_mul_r`, `poly_element_mul_and_accumulate`, the accumulator's reduction,
 `poly_element_add_in_place`, `poly_element_sub_from_in_place`, `poly_element_mul_r`, and the vector
-and matrix functions built on them (all of `ntt.rt` but `matrix_transpose` and SampleNTT).
+and matrix functions built on them (all of `ntt.rt` but SampleNTT).
 `docs/PROOFS.md` lists them, what each means in FIPS 203's terms, how each is proved, and what is
 not yet proved. For these, `mlkem` depends on `//fips203` and on
 rattle-sha3's `//fips202` (specifications only, no code); `load_u32_le` ensures that it reads the

@@ -213,6 +213,13 @@ fn vector_decode_and_decompress(pb_src, d, pv_dst) -> Error
         d ≡ 12 → result ≡ types.common-Error.NoError
             → specs.polys pv_dst.new ≡ fips.vec_ByteDecode (length pv_dst.old) 12 pb_src.now
     }
+    ensures checked {
+        d ≡ 12 → ((result ≡ types.common-Error.NoError)
+            ↔ ((i : ℕ) → i < length pv_dst.old → (t : ℕ) → t < 256
+                → fips.bits_value 12 0 (drop (t * 12) (fips.BytesToBits (drop (i * 384) pb_src.now))) < fips.q))
+    }
+fn matrix_transpose(pm_src, n_rows)
+    ensures { specs.matrix n_rows pm_src.new ≡ fips.transpose n_rows (specs.matrix n_rows pm_src.old) }
 ```
 
 `specs.polys` lists the coefficients of each PolyElement of a slice: the twin's PolyVector, and
@@ -222,7 +229,10 @@ product adds (Â ∘ v̂) · R⁻¹ to the destination (`proofs/Vectors.antt`, `
 accumulator holds the sum of the first j products in ℤ_q, the twin's innerProductNTT after j steps
 (`specs.inner_prefix`, `inner-snoc`), and row i of the twin's MulVectorNTT is the inner product of
 Â's row i with v̂ (`MulVectorNTT-row`). The vector encoding and decoding loops apply the polynomial
-contracts above to each 32·d-byte block (`proofs/VectorCodec.antt`). For these,
+contracts above to each 32·d-byte block (`proofs/VectorCodec.antt`); for d = 12 the vector is
+decoded exactly when every polynomial passes its modulus check. The transpose's loop invariant says
+where each entry now comes from (`specs.swap_idx`); entry (r, c) of the row-by-row layout is at
+r·n + c and nowhere else (`idx-inj`), so each swap moves exactly the pair it names. For these,
 `poly_element_mul_and_accumulate_aux` states which matrix entry it multiplies, and
 `wipe_slice_u16` that it keeps the slice's length.
 
@@ -263,12 +273,16 @@ reported in a proof file, that proof's step no longer fits the changed code. The
 | `vector_compress_and_encode` encodes the polynomials in reverse order | `compressed`, `uncompressed` | `VectorCodec.antt` |
 | `vector_decode_and_decompress` reads the blocks in reverse order | `decompressed`, `decoded` | `VectorCodec.antt` |
 | `vector_set_zero` skips the last polynomial | `vector_set_zero` | `VectorCodec.antt` |
+| `vector_decode_and_decompress` ignores a failed modulus check | `checked` (and `decoded`) | `VectorCodec.antt` |
+| `matrix_transpose` swaps an entry with itself | `matrix_transpose` | `Matrix.antt` |
+| `matrix_transpose`'s contract stated with no transpose | `matrix_transpose` | the default tactic: goal false |
 
 ## Not yet proved
 
-- `matrix_transpose` against the twin's transpose.
-- SampleNTT (`poly_element_sample_ntt_from_shake128`), which is `#[partial]`, and the hashing calls.
-- Everything above these kernels: key generation, encapsulation and decapsulation against the twin's
-  K-PKE and ML-KEM algorithms. The kernels' contracts are stated so that such a proof can compose
-  them: the NTT is exact, and the Montgomery factors are explicit (NTT⁻¹ and `mul_r` multiply by R,
-  the products and the accumulator's reduction by R⁻¹).
+- SampleNTT (`poly_element_sample_ntt_from_shake128`), which is `#[partial]`, and the hashing calls
+  (`hash.rt`).
+- Everything above these kernels (`lib.rt`): key generation, encapsulation and decapsulation against
+  the twin's K-PKE and ML-KEM algorithms. The kernels' contracts are stated so that such a proof can
+  compose them: the NTT is exact, the Montgomery factors are explicit (NTT⁻¹ and `mul_r` multiply
+  by R, the products and the accumulator's reduction by R⁻¹), and the vector and matrix functions
+  are stated on the twin's PolyVector and PolyMatrix.
