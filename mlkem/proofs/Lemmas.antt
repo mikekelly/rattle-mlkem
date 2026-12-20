@@ -282,3 +282,20 @@ pub mask_bound : (a n : ℕ) → n < 32 → bit_and a ((1 * 2 ^ n) % 2 ^ 32 - 1)
 mask_bound a n small =
   let m : (1 * 2 ^ n) % 2 ^ 32 ≡ 2 ^ n = rw (one-mul (2 ^ n)) (two-pow-mod-32 n small) in
   rw (m, bit_and-two-pow-sub-one n a) (mod-lt a (two-pow-pos n))
+
+pub acc_le-mono : (xs : List ℕ) (m n : ℕ) → acc_le xs m → m ≤ n → acc_le xs n
+acc_le-mono xs m n ok le k v at =
+  let more : m * acc_bound k ≤ n * acc_bound k = mul-le-mul_right (acc_bound k) le in
+  omega (ok k v at, more)
+
+pub acc_le-grow : (old new : List ℕ) (m : ℕ) → acc_le old m → acc_grows old new → length old ≡ length new
+  → acc_le new (m + 1)
+acc_le-grow old new m ok grows lengths_eq k b at_b =
+  let there = has_some old k (omega (at_bound new k at_b, lengths_eq)) in
+  let before = ok k there.0 there.1 in
+  let step = grows k there.0 b there.1 at_b in
+  let spread : (m + 1) * acc_bound k ≡ m * acc_bound k + acc_bound k = rw (add-mul, one-mul) refl in
+  omega (before, step, spread)
+
+pub acc_le-of-all_zero : (xs : List ℕ) → all_zero xs → acc_le xs 0
+acc_le-of-all_zero xs zeros k v at = rw (zeros k v at) (omega)

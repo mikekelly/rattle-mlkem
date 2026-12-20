@@ -8,7 +8,8 @@ from Rattle.mlkem.crate.given use
     ntt-poly_element_mul_and_accumulate-given, ntt-poly_element_ntt_layer_generic-given,
     ntt-poly_element_sub_from_in_place-given,
     ntt-montgomery_reduce_and_add_poly_element_accumulator_to_poly_element-given,
-    ntt-poly_element_compress_and_encode-given, ntt-poly_element_decode_and_decompress-given
+    ntt-poly_element_compress_and_encode-given, ntt-poly_element_decode_and_decompress-given,
+    ntt-matrix_vector_mont_mul_and_add-given, ntt-vector_mont_dot_product-given
 from Rattle.mlkem.specs use acc_le, acc_partial, reduced, zero_below
 from RattleGenerated.Prelude use length, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
@@ -106,4 +107,16 @@ ntt-poly_element_decode_and_decompress = record {
     × (now.cb_src_read * 8 ≡ now.i * now.args.n_bits_per_coefficient + now.n_bits_in_coefficient + now.n_bits_in_accumulator)
     × (now.cb_src_read % 4 ≡ 0);
   loop-n_bits_per_coefficient-measure = λ now. now.args.n_bits_per_coefficient - now.n_bits_in_coefficient;
+}
+
+-- The accumulator holds the products added so far in this row: none, then j of them.
+abbrev pub ntt-matrix_vector_mont_mul_and_add {𝓁} : ntt-matrix_vector_mont_mul_and_add-given {𝓁, _}
+ntt-matrix_vector_mont_mul_and_add = record {
+  loop-i = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old 0;
+  loop-j = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old now.j;
+}
+
+abbrev pub ntt-vector_mont_dot_product {𝓁} : ntt-vector_mont_dot_product-given {𝓁, _}
+ntt-vector_mont_dot_product = record {
+  loop-i = λ now. (length now.pa_tmp.old ≡ 256) × acc_le now.pa_tmp.old now.i;
 }

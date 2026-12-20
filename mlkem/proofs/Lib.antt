@@ -4,7 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from native.Bits use bit_laws
 from Rattle.mlkem.crate.proofs.Lemmas use
-    acc_le-set0, acc_le-zero, all_zero-of-zero_below, reduced-replicate, reduced-set, zero_below-set
+    acc_le-grow, acc_le-mono, acc_le-of-all_zero, acc_le-set0, acc_le-zero, all_zero-of-zero_below, reduced-replicate, reduced-set, zero_below-set
 
 pub mod Lemmas
 pub mod Common
@@ -12,4 +12,4 @@ pub mod Tables
 pub mod Ntt
 
 pub ruleset default_tactic = (with_elements, bit_laws, reduced-set, reduced-replicate, zero_below-set, all_zero-of-zero_below,
-  acc_le-set0, acc_le-zero)
+  acc_le-set0, acc_le-zero, acc_le-of-all_zero)
