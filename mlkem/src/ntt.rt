@@ -938,6 +938,15 @@ pub(crate) fn vector_decode_and_decompress(
     requires { (0 < n_bits_per_coefficient) × (n_bits_per_coefficient ≤ 12) }
     requires { length pb_src.now ≡ length pv_dst.old * n_bits_per_coefficient * (256 / 8) }
     ensures { n_bits_per_coefficient < 12 → result ≡ types.common-Error.NoError }
+    ensures decompressed {
+        n_bits_per_coefficient < 12 → specs.polys pv_dst.new
+            ≡ fips.vec_Decompress n_bits_per_coefficient
+                (fips.vec_ByteDecode (length pv_dst.old) n_bits_per_coefficient pb_src.now)
+    }
+    ensures decoded {
+        n_bits_per_coefficient ≡ 12 → result ≡ types.common-Error.NoError
+            → specs.polys pv_dst.new ≡ fips.vec_ByteDecode (length pv_dst.old) 12 pb_src.now
+    }
 {
     let n_rows = pv_dst.len();
 

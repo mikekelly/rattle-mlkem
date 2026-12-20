@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.mlkem.crate.given use
-    ntt-vector_compress_and_encode-given,
+    ntt-vector_compress_and_encode-given, ntt-vector_decode_and_decompress-given,
     ntt-vector_ntt-given, ntt-vector_intt_and_mul_r-given, ntt-vector_mul_r-given,
     common-wipe_slice-given, common-wipe_slice_u16-given, common-wipe_slice_u32-given,
     ntt-poly_element_add_in_place-given, ntt-poly_element_intt_and_mul_r-given,
@@ -17,6 +17,7 @@ from Rattle.mlkem.specs use
     acc_adds_below, acc_le, acc_partial, agrees_below, block_rest, compressed, decoded, digits_le2, iblock_rest, ilayer_rest,
     encoded_prefix, inner_prefix, layer_rest, matrix, polys, reduced, rows_done, reduced_below, same_from, vec_mapped, zero_below, zeta_at
 from native.List use get_or
+from Rattle.fips202.specs.Fips202 use of_fn
 from Rattle.fips203.specs.Fips203 use MulVectorNTT, MultiplyNTTs, NTT, NTTInv, mul_q, poly_add, poly_scalar_mul, poly_sub, vec_add
 from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count, bits_value
@@ -230,4 +231,13 @@ ntt-vector_compress_and_encode = record {
   loop-i = λ now. (length now.pb_dst.old ≡ length now.args.pb_dst.old)
     × (take (now.i * (now.args.n_bits_per_coefficient * 32)) now.pb_dst.old
         ≡ encoded_prefix now.args.n_bits_per_coefficient now.i now.pv_src.now);
+}
+
+-- The polynomials before i are decoded from their 32·d bytes; the rest are as on entry.
+abbrev pub ntt-vector_decode_and_decompress {𝓁} : ntt-vector_decode_and_decompress-given {𝓁, _}
+ntt-vector_decode_and_decompress = record {
+  loop-i = λ now. rows_done now.pv_dst.old now.args.pv_dst.old
+    (of_fn (length now.args.pv_dst.old) (λ r. decoded now.args.n_bits_per_coefficient
+      (drop (r * now.args.n_bits_per_coefficient * 32) now.pb_src.now)))
+    now.i;
 }

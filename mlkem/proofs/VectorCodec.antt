@@ -13,13 +13,19 @@ from native.List use get_or, length-map, length-take, take-append, take-length, 
 from std.List use append-nil, append_assoc, map, map-append, map-map
 from std.Path use ap, subst, sym, ◌∙◌
 from RattleLanguage.Target use address_space
-from Rattle.fips203.specs.Fips203 use ByteEncode, concat, poly_Compress
+from Rattle.fips202.specs.Fips202 use indices, of_fn
+from Rattle.fips203.specs.Fips203 use ByteDecode, ByteEncode, concat, poly_Compress, poly_Decompress
 from Rattle.mlkem.types use key-PolyElement as PolyElementValue
-from Rattle.mlkem.specs use compressed, encoded_prefix, polys
-from Rattle.mlkem.crate.proofs.Encoding use compressed-lt
+from Rattle.mlkem.specs use compressed, decoded, encoded_prefix, polys, rows_done
+from Rattle.mlkem.crate.proofs.Encoding use compressed-lt, decoded-ge, decoded-lt
+from Rattle.mlkem.crate.proofs.Matrix use of_fn-at, of_fn-length, rows_done-step
+from native.List use ext_get_or
 from Rattle.mlkem.crate.proofs.Lemmas use mul_next_le
 from Rattle.mlkem.crate.proofs.Vectors use polys-at
 from Rattle.mlkem.crate.needs use
+    ntt-vector_decode_and_decompress-loop-i-preserved-goal,
+    ntt-vector_decode_and_decompress-returns-clause-decompressed-goal,
+    ntt-vector_decode_and_decompress-returns-clause-decoded-goal,
     ntt-vector_compress_and_encode-loop-i-preserved-goal,
     ntt-vector_compress_and_encode-returns-clause-compressed-goal,
     ntt-vector_compress_and_encode-returns-clause-uncompressed-goal
@@ -131,3 +137,84 @@ ntt-vector_compress_and_encode-returns-clause-uncompressed known twelve =
     subst (λ n. take (n * (d * 32)) known.loop-i.pb_dst ≡ encoded_prefix d n src) all_i inv.1 in
   let all = encode-all k d known.loop-i.pb_dst src refl (omega (inv.0, known.requires.unnamed-3)) done in
   known.end-pb_dst ∙ subst (λ e. known.loop-i.pb_dst ≡ concat (map (λ f. ByteEncode e (compressed e f)) (polys src))) twelve all
+
+-- vector_decode_and_decompress against vec_ByteDecode and vec_Decompress: polynomial i is decoded
+-- from the 32·d bytes at 32·d·i.
+
+-- One polynomial, as the callee's contract gives it.
+pub decoded-one : (d : ℕ) (X c : List ℕ) → d ≤ 12
+  → (d < 12 → c ≡ poly_Decompress d (ByteDecode d (take (32 * d) X))) → (d ≡ 12 → c ≡ ByteDecode 12 (take 384 X))
+  → c ≡ decoded d X
+decoded-one d X c small dc dd =
+  let cases : (d < 12) ⊎ (d ≡ 12) = omega small in
+  elim cases [
+    inl lt ↦ dc lt ∙ sym (decoded-lt d X lt)
+  | inr twelve ↦ dd twelve ∙ subst (λ e. ByteDecode 12 (take 384 X) ≡ decoded e X) (sym twelve) refl
+  ]
+
+pub rows_done-all : (cur old : List PolyElementValue) (T : List (List ℕ)) (n : ℕ) → rows_done cur old T n
+  → length old ≡ n → length T ≡ n → polys cur ≡ T
+rows_done-all cur old T n m lo lT =
+  let lc : length (polys cur) ≡ n = length-map cur (λ (q : PolyElementValue). q.c) ∙ m.0 ∙ lo in
+  ext_get_or [] (polys cur) T (lc ∙ sym lT) (λ r lt. m.1 r (omega (lt, lc)))
+
+pub map-of_fn : {A B : Type 0} (n : ℕ) (f : A → B) (g : ℕ → A) → map f (of_fn n g) ≡ of_fn n (λ i. f (g i))
+map-of_fn n f g = map-map f g (indices 0 n)
+
+pub of_fn-ext : {A : Type 0} (n : ℕ) (f g : ℕ → A) → ((i : ℕ) → f i ≡ g i) → of_fn n f ≡ of_fn n g
+of_fn-ext n f g h = map-ext2 f g (indices 0 n) h
+
+pub ntt-vector_decode_and_decompress-loop-i-preserved {𝓁} : ntt-vector_decode_and_decompress-loop-i-preserved-goal {𝓁}
+ntt-vector_decode_and_decompress-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let d = known.args.n_bits_per_coefficient in
+  let B = known.args.pb_src.now in
+  let n = length known.args.pv_dst.old in
+  let T = of_fn n (λ r. decoded d (drop (r * d * 32) B)) in
+  let X = drop (i * d * 32) B in
+  let part : known.index.result.now ≡ X = known.index.ensures.value ∙ ap (λ m. drop m B) (known.pb_src_index.is ∙ omega) in
+  let ens = known.poly_element_decode_and_decompress-sc_error.ensures in
+  let value : known.borrow-pe_dst.new.c ≡ decoded d X =
+    rw (← part) (decoded-one d known.index.result.now known.borrow-pe_dst.new.c known.requires.unnamed-2.1
+      ens.decompressed (λ twelve. ens.decoded twelve known.in-NoError.is)) in
+  let lt_n : i < n = omega (known.loop-i-test.is, known.len-n_rows.ensures.value) in
+  let here : known.borrow-pe_dst.new.c ≡ get_or T i [] = value ∙ sym (of_fn-at n (λ r. decoded d (drop (r * d * 32) B)) [] i lt_n) in
+  let lt : i < length known.loop-i.pv_dst = omega (lt_n, known.loop-i.pv_dst-keeps_length) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-n_rows.range)) in
+  rw next (rows_done-step known.loop-i.pv_dst known.args.pv_dst.old T i known.borrow-pe_dst.new inv lt here)
+
+pub ntt-vector_decode_and_decompress-returns-clause-decompressed {𝓁} :
+  ntt-vector_decode_and_decompress-returns-clause-decompressed-goal {𝓁}
+ntt-vector_decode_and_decompress-returns-clause-decompressed known small =
+  let inv = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let B = known.args.pb_src.now in
+  let n = length known.args.pv_dst.old in
+  let F : ℕ → List ℕ = λ r. decoded d (drop (r * d * 32) B) in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
+  let done = subst (λ m. rows_done known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) m) all_i inv in
+  let all : polys known.loop-i.pv_dst ≡ of_fn n F = rows_done-all known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) n done refl (of_fn-length n F) in
+  ap polys known.end-pv_dst ∙ all
+    ∙ of_fn-ext n F (λ r. poly_Decompress d (ByteDecode d (take (32 * d) (drop (32 * d * r) B))))
+        (λ r. let e : r * d * 32 ≡ 32 * d * r = omega in
+          decoded-lt d (drop (r * d * 32) B) small ∙ ap (λ m. poly_Decompress d (ByteDecode d (take (32 * d) (drop m B)))) e)
+    ∙ sym (map-of_fn n (poly_Decompress d) (λ r. ByteDecode d (take (32 * d) (drop (32 * d * r) B))))
+
+pub ntt-vector_decode_and_decompress-returns-clause-decoded {𝓁} :
+  ntt-vector_decode_and_decompress-returns-clause-decoded-goal {𝓁}
+ntt-vector_decode_and_decompress-returns-clause-decoded known twelve _ =
+  let inv = known.loop-i.invariant in
+  let d = known.args.n_bits_per_coefficient in
+  let B = known.args.pb_src.now in
+  let n = length known.args.pv_dst.old in
+  let F : ℕ → List ℕ = λ r. decoded d (drop (r * d * 32) B) in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len-n_rows.ensures.value) in
+  let done = subst (λ m. rows_done known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) m) all_i inv in
+  let all : polys known.loop-i.pv_dst ≡ of_fn n F = rows_done-all known.loop-i.pv_dst known.args.pv_dst.old (of_fn n F) n done refl (of_fn-length n F) in
+  let all12 : polys known.loop-i.pv_dst ≡ of_fn n (λ r. decoded 12 (drop (r * 12 * 32) B)) =
+    subst (λ e. polys known.loop-i.pv_dst ≡ of_fn n (λ r. decoded e (drop (r * e * 32) B))) twelve all in
+  ap polys known.end-pv_dst ∙ all12
+    ∙ of_fn-ext n (λ r. decoded 12 (drop (r * 12 * 32) B)) (λ r. ByteDecode 12 (take (32 * 12) (drop (32 * 12 * r) B)))
+        (λ r. let e : r * 12 * 32 ≡ 32 * 12 * r = omega in ap (λ m. ByteDecode 12 (take 384 (drop m B))) e)
