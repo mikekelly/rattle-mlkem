@@ -73,8 +73,14 @@ pub(crate) struct InternalComputationTemporaries {
 }
 
 impl InternalComputationTemporaries {
-    /// SymCrypt's `box_default`, on the stack.
-    pub(crate) fn new() -> InternalComputationTemporaries {
+    /// SymCrypt's `box_default`, on the stack: every polynomial and the accumulator zero, and
+    /// no hash algorithm chosen.
+    pub(crate) fn new() -> InternalComputationTemporaries
+        ensures vectors { (specs.polys result.max_size_vector0 ≡ fips.vec_zero 4) × (specs.polys result.max_size_vector1 ≡ fips.vec_zero 4) }
+        ensures polys { (result.poly_element0.c ≡ fips.poly_zero) × (result.poly_element1.c ≡ fips.poly_zero) }
+        ensures accumulator { specs.all_zero result.poly_element_accumulator }
+        ensures hashes { (result.hash_state0.alg ≡ types.hash-MlKemHashAlg.None) × (result.hash_state1.alg ≡ types.hash-MlKemHashAlg.None) }
+    {
         // All fields are default 0 (MlKemHashState defaults to the 0 value in its enum).
         InternalComputationTemporaries {
             max_size_vector0: [ZERO_POLY_ELEMENT; MATRIX_MAX_NROWS],
@@ -585,6 +591,8 @@ pub(crate) fn poly_element_compress_and_encode(
 #[inline(always)]
 fn load_u16_le(pb_src: &[u8], offset: usize) -> u16
     requires { offset + 2 ≤ length pb_src.now }
+    ensures { result ≡ get_or pb_src.now offset 0 + 256 * get_or pb_src.now (offset + 1) 0 }
+    ensures bytes { (get_or pb_src.now offset 0 < 256) × (get_or pb_src.now (offset + 1) 0 < 256) }
 {
     u16::from_le_bytes([pb_src[offset], pb_src[offset + 1]])
 }
@@ -688,23 +696,27 @@ pub(crate) fn poly_element_decode_and_decompress(
     Error::NoError
 }
 
-// Note (Rattle): SampleNTT's loop ends because SHAKE-128's output is not mostly above Q,
-// which nothing here proves, so this function and its callers are #[partial]. They are
-// still proved never to panic.
-#[partial]
-#[never_panics]
+// Note (Rattle): FIPS 203's Algorithm 7 loops until it has 256 coefficients, with no bound on
+// its steps (Appendix B). The twin bounds them by 2^64 (fips.SampleNTT_fuel; SPEC-REVIEW.md,
+// departure 6) and, with no step left, returns the coefficients accepted so far followed by
+// zeros. This function does the same, with `steps_left`, so that it terminates and computes the
+// twin's SampleNTT on every input. The bound is never met in practice: 2^64 steps read 2^65
+// candidates of SHAKE128's output. SymCrypt's loop has no counter.
 pub(crate) fn poly_element_sample_ntt_from_shake128(
     p_state: &mut hash::MlKemHashState,
     pe_dst: &mut PolyElement,
 )
     requires { p_state.old.alg ≡ types.hash-MlKemHashAlg.Shake128 }
     ensures { p_state.new.alg ≡ p_state.old.alg }
+    ensures sampled { (B : List ℕ) → specs.absorbed_by p_state.old B → pe_dst.new.c ≡ fips.SampleNTT B }
 {
     let mut i: usize = 0;
     let mut shake_output_buf = [0u8; 3 * 8]; // Keccak likes extracting multiples of 8-bytes
     let mut curr_buf_index: usize = shake_output_buf.len();
+    let mut steps_left: u128 = 1 << 64;
 
-    while i < MLWE_POLYNOMIAL_COEFFICIENTS {
+    'sample: while i < MLWE_POLYNOMIAL_COEFFICIENTS && steps_left > 0 {
+        steps_left -= 1;
         prove! { curr_buf_index ≤ 24 };
         if curr_buf_index == shake_output_buf.len() {
             // Note (Rust, SymCrypt): shakeOutputBuf[..] seems unnecessary there, and tripped Eurydice,
@@ -724,6 +736,13 @@ pub(crate) fn poly_element_sample_ntt_from_shake128(
             pe_dst.c[i] = sample1;
             i += ((sample1 as u32) < Q) as usize;
         }
+    }
+
+    // Note (Rattle): only if the 2^64 steps ran out, as the twin does: zeros after the
+    // coefficients accepted.
+    'rest: while i < MLWE_POLYNOMIAL_COEFFICIENTS {
+        pe_dst.c[i] = 0;
+        i += 1;
     }
 }
 

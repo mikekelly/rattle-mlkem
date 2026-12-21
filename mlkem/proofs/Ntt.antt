@@ -320,8 +320,8 @@ ntt-poly_element_decode_and_decompress-overflow_mul-coefficient known =
 pub ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst {𝓁} :
   ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst-goal {𝓁}
 ntt-poly_element_sample_ntt_from_shake128-invariant_of-pe_dst known =
-  let inv = known.loop-i.invariant in
-  record { reduced = reduced-of-reduced_below known.loop-i.pe_dst-c known.loop-i.i inv.4 (omega (inv.5, known.loop-i-test.is)) }
+  let inv = known.rest.invariant in
+  record { reduced = reduced-of-reduced_below known.rest.pe_dst-c known.rest.i inv.1 (omega (inv.2, known.rest-test.is)) }
 
 pub ntt-poly_element_sample_cbd_from_bytes-prove {𝓁} : ntt-poly_element_sample_cbd_from_bytes-prove-goal {𝓁}
 ntt-poly_element_sample_cbd_from_bytes-prove known =

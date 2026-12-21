@@ -21,7 +21,10 @@ from Rattle.fips202.specs.Fips202 use of_fn
 from Rattle.fips203.specs.Fips203 use vec_zero
 from Rattle.fips203.specs.Fips203 use MulVectorNTT, MultiplyNTTs, NTT, NTTInv, mul_q, poly_add, poly_scalar_mul, poly_sub, vec_add
 from std.List use map
-from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SamplePolyCBD, bits_count, bits_value
+from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SampleNTT, SamplePolyCBD, bits_count, bits_value
+from Rattle.mlkem.specs.Hash use absorbed_by, holds_by
+from Rattle.mlkem.specs.Sample use accepted, sample_loop, xof_byte
+from RattleGenerated.Prelude use List
 from RattleGenerated.Prelude use ℕ, ◌/◌, []
 from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
 
@@ -187,12 +190,27 @@ ntt-vector_mont_dot_product = record {
         ≡ get_or (inner_prefix now.i (polys now.pv_src1.now) (polys now.pv_src2.now)) k 0);
 }
 
--- The coefficients before i are accepted samples; the buffer is read three bytes at a time.
+-- SampleNTT: n = 3 · (2^64 − steps_left) bytes of SHAKE128(B) have been read, the state has given
+-- n + 24 − curr_buf_index of them (a whole number of buffers), and the buffer holds the stream from
+-- byte n on, from curr_buf_index. The twin's loop (specs.sample_loop on that stream) from byte n,
+-- with steps_left steps, j = i and â the coefficients accepted so far (then zeros), gives the
+-- twin's SampleNTT B. Once the steps have run out, the rest of the polynomial is zeroed.
 abbrev pub ntt-poly_element_sample_ntt_from_shake128 {𝓁} : ntt-poly_element_sample_ntt_from_shake128-given {𝓁, _}
 ntt-poly_element_sample_ntt_from_shake128 = record {
-  loop-i = λ now. (now.p_state.old.alg ≡ now.args.p_state.old.alg)
-    × (now.curr_buf_index ≤ 24) × (now.curr_buf_index % 3 ≡ 0)
-    × (now.i ≤ 256) × reduced_below now.pe_dst.old.c now.i × (length now.pe_dst.old.c ≡ 256);
+  sample = λ now. (now.p_state.old.alg ≡ now.args.p_state.old.alg)
+    × (now.curr_buf_index ≤ 24) × (now.curr_buf_index % 3 ≡ 0) × (now.steps_left ≤ 2 ^ 64)
+    × (now.curr_buf_index ≤ 3 * (2 ^ 64 - now.steps_left) + 24)
+    × (now.i ≤ 256) × reduced_below now.pe_dst.old.c now.i × (length now.pe_dst.old.c ≡ 256)
+    × ((B : List ℕ) → absorbed_by now.args.p_state.old B →
+        holds_by now.p_state.old B (3 * (2 ^ 64 - now.steps_left) + 24 - now.curr_buf_index)
+      × ((e : ℕ) → now.curr_buf_index ≤ e → e < 24
+          → get_or now.shake_output_buf e 0 ≡ xof_byte B (3 * (2 ^ 64 - now.steps_left) + e - now.curr_buf_index))
+      × (sample_loop now.steps_left (xof_byte B) (3 * (2 ^ 64 - now.steps_left)) now.i (accepted now.pe_dst.old.c now.i)
+          ≡ SampleNTT B));
+  sample-measure = λ now. now.steps_left;
+  rest = λ now. (now.i ≤ 256) × reduced_below now.pe_dst.old.c now.i × (length now.pe_dst.old.c ≡ 256)
+    × ((B : List ℕ) → absorbed_by now.args.p_state.old B → accepted now.pe_dst.old.c now.i ≡ SampleNTT B);
+  rest-measure = λ now. 256 - now.i;
 }
 
 -- Eight coefficients from each 4 bytes; each 2-bit field of the summed bits is at most 2.

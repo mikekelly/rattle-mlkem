@@ -1,0 +1,209 @@
+-- The twin's XOF (FIPS 203 §4.1, as Lean's incremental sponge) reads the bytes of SHAKE128(B) in
+-- order, so its SampleNTT (Algorithm 7) is `specs.sample_loop` on that byte stream
+-- (`SampleNTT-stream`). The code's SampleNTT reads the same stream through rattle-sha3's
+-- KeccakState, whose `extract` gives rattle-sha3's `output`, byte j of which is `out_byte`
+-- (`output-at`): so both read `specs.xof_byte B`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb
+from native.List use
+    drop, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append,
+    length-drop, length-take, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.fips202.specs.Fips202 use KECCAK_f, Trunc, bit, bitsToBytes, byte_at, bytesToBits, of_fn, pad10*1
+from Rattle.fips203.specs.Fips203 use
+    SampleNTT, SampleNTT_fuel, SampleNTT_loop, XOF_Absorb, XOF_Init, XOF_Squeeze, XOF_State, XOF_r,
+    XOF_squeeze1, XOF_squeeze_r, poly_zero
+from Rattle.sha3.specs.Sponge use absorbed, domain, iterate, out_byte
+from Rattle.sha3.specs.Lemmas.Output use
+    absorbed-eq, byte_at-ext, get_or-bitsToBytes, length-SPONGE_absorb, length-iterate
+from Rattle.mlkem.specs.Sample use sample_loop, sample_step, xof_byte
+
+-- The state of the stream of SHAKE128(B) in a twin's XOF state that has returned n bytes: the
+-- bits squeezed so far, Z, are whole blocks of the stream, S is the state after them, and the
+-- n bytes returned are at most one block past Z.
+abbrev xof_at : List ℕ → XOF_State → ℕ → Type 0
+xof_at B ctx n =
+    (ctx.x ≡ 8 * n) × (length ctx.Z % 1344 ≡ 0)
+  × (ctx.S ≡ iterate (length ctx.Z / 1344) (absorbed 168 31 B))
+  × ((i : ℕ) → i < length ctx.Z → bit ctx.Z i ≡ bit (iterate (i / 1344) (absorbed 168 31 B)) (i % 1344))
+  × (8 * n ≤ length ctx.Z + 1344)
+
+length-absorbed : (B : List ℕ) → length (absorbed 168 31 B) ≡ 1600
+length-absorbed B =
+    let N = bytesToBits B ++ domain 31 in
+    ap length (sym (absorbed-eq 168 31 B (omega) (inr refl))) ∙ length-SPONGE_absorb (8 * 168) (N ++ pad10*1 (8 * 168) (length N))
+
+-- Absorbing B leaves the stream at its start.
+xof-init : (B : List ℕ) → xof_at B (XOF_Absorb XOF_Init B) 0
+xof-init B =
+    ( refl
+    , refl
+    , absorbed-eq 168 31 B (omega) (inr refl)
+    , λ i h. absurd (omega h)
+    , omega
+    )
+
+-- One more block, when the bytes asked for run past those squeezed.
+xof-more : (B : List ℕ) (s : XOF_State) (n : ℕ) → xof_at B s n
+  → xof_at B (XOF_squeeze_r s) n × (8 * n + 24 ≤ length (XOF_squeeze_r s).Z + 1344)
+xof-more B s n h =
+    let S0 = absorbed 168 31 B in
+    let t = length s.Z / 1344 in
+    let lS : length s.S ≡ 1600 = ap length h.2 ∙ length-iterate t S0 (length-absorbed B) in
+    let lT : length (Trunc XOF_r s.S) ≡ 1344 = length-take 1344 s.S ∙ omega lS in
+    let lZ : length (s.Z ++ Trunc XOF_r s.S) ≡ length s.Z + 1344 = length-append s.Z (Trunc XOF_r s.S) ∙ ap (λ x. length s.Z + x) lT in
+    let blocks : (length s.Z + 1344) / 1344 ≡ suc t = omega h.1 in
+    let S1 : KECCAK_f s.S ≡ iterate (length (s.Z ++ Trunc XOF_r s.S) / 1344) S0 =
+        ap KECCAK_f h.2 ∙ ap (λ k. iterate k S0) (sym blocks ∙ ap (λ x. x / 1344) (sym lZ)) in
+    let bits : (i : ℕ) → i < length (s.Z ++ Trunc XOF_r s.S)
+        → bit (s.Z ++ Trunc XOF_r s.S) i ≡ bit (iterate (i / 1344) S0) (i % 1344) =
+        λ i hi.
+          let cases : (i < length s.Z) ⊎ (length s.Z ≤ i) = omega in
+          elim cases [
+            inl lo ↦ get_or-append s.Z (Trunc XOF_r s.S) false i lo ∙ h.3 i lo
+          | inr hi2 ↦
+              let k = i - length s.Z in
+              let dq : i / 1344 ≡ t = omega (hi, lZ, h.1, hi2) in
+              let mq : i % 1344 ≡ k = omega (hi, lZ, h.1, hi2) in
+              get_or-append_right s.Z (Trunc XOF_r s.S) false i hi2
+                ∙ get_or-take 1344 s.S k false (omega (hi, lZ, hi2))
+                ∙ ap (λ S. bit S k) h.2
+                ∙ ap₂ (λ a d. bit (iterate a S0) d) (sym dq) (sym mq)
+          ] in
+    ( ( h.0
+      , ap (λ x. x % 1344) lZ ∙ omega h.1
+      , S1
+      , bits
+      , omega (h.4, lZ)
+      )
+    , omega (h.4, lZ)
+    )
+
+-- The bits returned when no block is needed: bit k is bit 8n + k of the stream.
+xof-bits : (B : List ℕ) (s : XOF_State) (n : ℕ) → xof_at B s n → 8 * n + 24 ≤ length s.Z + 1344
+  → (k : ℕ) → k < 24
+  → bit (take 24 (drop s.x (s.Z ++ Trunc XOF_r s.S))) k
+    ≡ bit (iterate ((8 * n + k) / 1344) (absorbed 168 31 B)) ((8 * n + k) % 1344)
+xof-bits B s n h ready k hk =
+    let S0 = absorbed 168 31 B in
+    let t = length s.Z / 1344 in
+    let L = s.Z ++ Trunc XOF_r s.S in
+    let lS : length s.S ≡ 1600 = ap length h.2 ∙ length-iterate t S0 (length-absorbed B) in
+    let first : bit (take 24 (drop s.x L)) k ≡ get_or L (8 * n + k) false =
+        get_or-take 24 (drop s.x L) k false hk ∙ get_or-drop s.x L k false ∙ ap (λ x. get_or L (x + k) false) h.0 in
+    let cases : (8 * n + k < length s.Z) ⊎ (length s.Z ≤ 8 * n + k) = omega in
+    first ∙ elim cases [
+      inl lo ↦ get_or-append s.Z (Trunc XOF_r s.S) false (8 * n + k) lo ∙ h.3 (8 * n + k) lo
+    | inr hi ↦
+        let j = 8 * n + k - length s.Z in
+        let dq : (8 * n + k) / 1344 ≡ t = omega (ready, h.1, hi, hk) in
+        let mq : (8 * n + k) % 1344 ≡ j = omega (ready, h.1, hi, hk) in
+        get_or-append_right s.Z (Trunc XOF_r s.S) false (8 * n + k) hi
+          ∙ get_or-take 1344 s.S j false (omega (ready, hi, hk))
+          ∙ ap (λ S. bit S j) h.2
+          ∙ ap₂ (λ a d. bit (iterate a S0) d) (sym dq) (sym mq)
+    ]
+
+-- Byte i of the 24 bits returned is byte n + i of the stream.
+xof-byte-at : (B : List ℕ) (s : XOF_State) (n : ℕ) → xof_at B s n → 8 * n + 24 ≤ length s.Z + 1344
+  → (i : ℕ) → i < 3 → byte_at (take 24 (drop s.x (s.Z ++ Trunc XOF_r s.S))) i ≡ xof_byte B (n + i)
+xof-byte-at B s n h ready i hi =
+    let S0 = absorbed 168 31 B in
+    let X = take 24 (drop s.x (s.Z ++ Trunc XOF_r s.S)) in
+    byte_at-ext X (iterate ((n + i) / 168) S0) i ((n + i) % 168) (λ z hz.
+      let dq : (8 * n + (8 * i + z)) / 1344 ≡ (n + i) / 168 = omega in
+      let mq : (8 * n + (8 * i + z)) % 1344 ≡ 8 * ((n + i) % 168) + z = omega in
+      xof-bits B s n h ready (8 * i + z) (omega (hi, hz)) ∙ ap₂ (λ a d. bit (iterate a S0) d) dq mq)
+
+-- XOF_Squeeze(ctx, 3) when no block is needed.
+xof-ready : (B : List ℕ) (s : XOF_State) (n m : ℕ) → xof_at B s n → 8 * n + 24 ≤ length s.Z + 1344
+  → xof_at B (XOF_squeeze1 (suc m) s 24).0 (n + 3)
+  × (bitsToBytes (XOF_squeeze1 (suc m) s 24).1 ≡ [ xof_byte B n, xof_byte B (n + 1), xof_byte B (n + 2) ])
+xof-ready B s n m h ready =
+    let L = s.Z ++ Trunc XOF_r s.S in
+    let X = take 24 (drop s.x L) in
+    let S0 = absorbed 168 31 B in
+    let t = length s.Z / 1344 in
+    let lS : length s.S ≡ 1600 = ap length h.2 ∙ length-iterate t S0 (length-absorbed B) in
+    let lL : length L ≡ length s.Z + 1344 = length-append s.Z (Trunc XOF_r s.S) ∙ ap (λ x. length s.Z + x) (length-take 1344 s.S ∙ omega lS) in
+    let stop : ltb (length s.Z + XOF_r) (s.x + 24) ≡ false = grind (h.0, ready) in
+    let step : XOF_squeeze1 (suc m) s 24 ≡ (record s { x = s.x + 24 }, X) = rw stop refl in
+    let lX : length X ≡ 24 = length-take 24 (drop s.x L) ∙ grind (length-drop s.x L, lL, h.0, ready) in
+    let bytes : bitsToBytes X ≡ [ xof_byte B n, xof_byte B (n + 1), xof_byte B (n + 2) ] =
+        ap (λ l. of_fn (l / 8) (λ i. byte_at X i)) lX
+          ∙ ap₂ (λ a c. a ∷ c) (xof-byte-at B s n h ready 0 omega ∙ ap (xof_byte B) omega)
+              (ap₂ (λ a c. a ∷ c) (xof-byte-at B s n h ready 1 omega)
+                (ap (λ a. [ a ]) (xof-byte-at B s n h ready 2 omega))) in
+    rw step
+      ( ( ap (λ x. x + 24) h.0 ∙ omega
+        , h.1
+        , h.2
+        , h.3
+        , omega ready
+        )
+      , bytes
+      )
+
+-- XOF_Squeeze(ctx, 3) gives the next three bytes of the stream.
+xof-squeeze : (B : List ℕ) (ctx : XOF_State) (n : ℕ) → xof_at B ctx n
+  → xof_at B (XOF_Squeeze ctx 3).0 (n + 3)
+  × ((XOF_Squeeze ctx 3).1 ≡ [ xof_byte B n, xof_byte B (n + 1), xof_byte B (n + 2) ])
+xof-squeeze B ctx n h =
+    let cases : (8 * n + 24 ≤ length ctx.Z + 1344) ⊎ (length ctx.Z + 1344 < 8 * n + 24) = omega in
+    elim cases [
+      inl ready ↦ xof-ready B ctx n 23 h ready
+    | inr more ↦
+        let go : ltb (length ctx.Z + XOF_r) (ctx.x + 24) ≡ true = grind (h.0, more) in
+        let step : XOF_squeeze1 24 ctx 24 ≡ XOF_squeeze1 23 (XOF_squeeze_r ctx) 24 = rw go refl in
+        let next = xof-more B ctx n h in
+        rw step (xof-ready B (XOF_squeeze_r ctx) n 22 next.0 next.1)
+    ]
+
+-- The twin's SampleNTT loop, from a state that has returned n bytes, is sample_loop from byte n.
+loop-stream : (f : ℕ) (B : List ℕ) (ctx : XOF_State) (n j : ℕ) (â : List ℕ) → xof_at B ctx n
+  → SampleNTT_loop f ctx j â ≡ sample_loop f (xof_byte B) n j â
+unfolding sample_loop
+loop-stream zero B ctx n j â h = refl
+loop-stream (suc f) B ctx n j â h =
+    let r = XOF_Squeeze ctx 3 in
+    let sq = xof-squeeze B ctx n h in
+    let s = xof_byte B in
+    let body = λ (C : List ℕ). λ (g : ℕ → List ℕ → List ℕ).
+        cond (ltb j 256)
+          (g (sample_step (get_or C 0 0 + 256 * (get_or C 1 0 % 16)) (get_or C 1 0 / 16 + 16 * get_or C 2 0) j â).0
+             (sample_step (get_or C 0 0 + 256 * (get_or C 1 0 % 16)) (get_or C 1 0 / 16 + 16 * get_or C 2 0) j â).1)
+          â in
+    let twin : SampleNTT_loop (suc f) ctx j â ≡ body r.1 (SampleNTT_loop f r.0) = refl in
+    let st = sample_step (s n + 256 * (s (n + 1) % 16)) (s (n + 1) / 16 + 16 * s (n + 2)) j â in
+    twin
+      ∙ ap (λ C. body C (SampleNTT_loop f r.0)) sq.1
+      ∙ ap (λ c. cond (ltb j 256) c â) (loop-stream f B r.0 (n + 3) st.0 st.1 sq.0)
+
+-- The twin's SampleNTT is sample_loop on SHAKE128(B), from byte 0, within the twin's 2^64 steps.
+pub SampleNTT-stream : (B : List ℕ) → SampleNTT B ≡ sample_loop SampleNTT_fuel (xof_byte B) 0 0 poly_zero
+unfolding SampleNTT
+SampleNTT-stream B = loop-stream SampleNTT_fuel B (XOF_Absorb XOF_Init B) 0 0 poly_zero (xof-init B)
+
+-- One step of sample_loop, for a polynomial still short of 256 coefficients.
+pub sample_loop-step : (f : ℕ) (s : ℕ → ℕ) (n j : ℕ) (â : List ℕ) → j < 256
+  → sample_loop (suc f) s n j â
+    ≡ sample_loop f s (n + 3)
+        (sample_step (s n + 256 * (s (n + 1) % 16)) (s (n + 1) / 16 + 16 * s (n + 2)) j â).0
+        (sample_step (s n + 256 * (s (n + 1) % 16)) (s (n + 1) / 16 + 16 * s (n + 2)) j â).1
+unfolding sample_loop
+sample_loop-step f s n j â lt =
+    let go : ltb j 256 ≡ true = grind lt in
+    rw go refl
+
+-- Once 256 coefficients are accepted, or no step is left, the loop returns â.
+pub sample_loop-done : (f : ℕ) (s : ℕ → ℕ) (n j : ℕ) (â : List ℕ) → (256 ≤ j) ⊎ (f ≡ 0)
+  → sample_loop f s n j â ≡ â
+unfolding sample_loop
+sample_loop-done zero s n j â h = refl
+sample_loop-done (suc f) s n j â h =
+    let stop : ltb j 256 ≡ false = elim h [ inl ge ↦ grind ge | inr z ↦ absurd (omega z) ] in
+    rw stop refl

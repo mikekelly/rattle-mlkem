@@ -10,7 +10,7 @@
 //!
 //! The public API is `workflow`'s: deterministic key generation, encapsulation and
 //! decapsulation on byte arrays, with the randomness supplied by the caller. Everything is
-//! `#[total]` except SampleNTT and its callers, which are `#[partial]` and `#[never_panics]`.
+//! `#[total]`: SampleNTT stops after 2^64 steps, as the FIPS 203 twin does (see ntt.rt).
 
 #![targets("x86_64-linux")]
 #![total]
@@ -65,8 +65,6 @@ pub const CIPHERTEXT_SIZE_MLKEM1024: usize = 1568;
 //      importing a key (from test vectors, for example) or exporting a key.
 //      The internal format of the keys is not visible to the caller.
 
-#[partial]
-#[never_panics]
 fn key_expand_public_matrix_from_public_seed(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
@@ -114,8 +112,6 @@ fn key_compute_encapsulation_key_hash(
     p_state.result(&mut pk_mlkem_key.encaps_key_hash);
 }
 
-#[partial]
-#[never_panics]
 fn key_expand_from_private_seed(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
@@ -214,8 +210,6 @@ fn key_expand_from_private_seed(
     wipe_slice(&mut cbd_sample_buffer);
 }
 
-#[partial]
-#[never_panics]
 pub(crate) fn key_set_value(
     pb_src: &[u8],
     format: Format,

@@ -1,0 +1,44 @@
+-- SampleNTT (FIPS 203, Algorithm 7) read from a byte stream, for SampleNTT's loop invariant in
+-- src/ntt.rt. proofs/Xof.antt proves that the twin's SampleNTT, which squeezes its XOF three
+-- bytes at a time, is `sample_loop` on the bytes of SHAKE128(B) (`SampleNTT-stream`).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use ltb
+from native.List use replicate, set, take
+from std.Bool use cond, ◌&&◌
+from std.List use List, ◌++◌
+from Rattle.sha3.specs.Sponge use absorbed, out_byte
+
+-- Byte n of SHAKE128(B): byte n of the output stream of the sponge with rate 168 and padding
+-- byte 0x1f (rattle-sha3's `out_byte`, whose `output-at` and `output-shake128` make it byte n of
+-- FIPS 202's SHAKE128(B, 8(n + 1))).
+abbrev pub xof_byte : List ℕ → ℕ → ℕ
+xof_byte B n = out_byte 168 (absorbed 168 31 B) n
+
+-- One step of Algorithm 7 on the candidates d₁ and d₂, with j coefficients accepted into â: the
+-- twin's SampleNTT_loop body (each candidate below q is taken while j < 256). It returns j and â.
+abbrev pub sample_step : ℕ → ℕ → ℕ → List ℕ → ℕ × List ℕ
+sample_step d₁ d₂ j â =
+    (cond (ltb d₂ 3329 && ltb (cond (ltb d₁ 3329) (suc j) j) 256)
+       (suc (cond (ltb d₁ 3329) (suc j) j))
+       (cond (ltb d₁ 3329) (suc j) j),
+     cond (ltb d₂ 3329 && ltb (cond (ltb d₁ 3329) (suc j) j) 256)
+       (set (cond (ltb d₁ 3329) (set â j d₁) â) (cond (ltb d₁ 3329) (suc j) j) d₂)
+       (cond (ltb d₁ 3329) (set â j d₁) â))
+
+-- The twin's SampleNTT_loop, with its XOF replaced by the stream s from byte n on: each step
+-- reads s n, s (n + 1) and s (n + 2) where the twin squeezes three bytes. Shut, so that tactics
+-- take it as an unknown; `sample_loop-step` and `sample_loop-done` (proofs/Xof.antt) open it.
+unfoldable pub sample_loop : ℕ → (ℕ → ℕ) → ℕ → ℕ → List ℕ → List ℕ
+sample_loop zero s n j â = â
+sample_loop (suc f) s n j â =
+    cond (ltb j 256)
+      (sample_loop f s (n + 3)
+         (sample_step (s n + 256 * (s (n + 1) % 16)) (s (n + 1) / 16 + 16 * s (n + 2)) j â).0
+         (sample_step (s n + 256 * (s (n + 1) % 16)) (s (n + 1) / 16 + 16 * s (n + 2)) j â).1)
+      â
+
+-- The coefficients that SampleNTT has accepted so far, as the twin's â holds them: the first j
+-- of the code's polynomial c, then zeros.
+abbrev pub accepted : List ℕ → ℕ → List ℕ
+accepted c j = take j c ++ replicate (256 - j) 0

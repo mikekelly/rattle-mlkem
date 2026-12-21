@@ -1,0 +1,442 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sample ⦃this_target : ThisTarget⦄ where
+
+-- SampleNTT (src/ntt.rt, poly_element_sample_ntt_from_shake128) against the twin's SampleNTT
+-- (FIPS 203, Algorithm 7). The state's stream is SHAKE128(B) (specs/Hash.antt, rattle-sha3's
+-- output-at); the buffer holds the stream's next bytes; and each step of the loop is a step of
+-- the twin's loop (specs.sample_loop, proofs/Xof.antt), with the coefficients accepted so far
+-- as the twin's â (specs.accepted).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], bit_and, cond, drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌%◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use
+    ext_get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-replicate, get_or-set-ne,
+    get_or-set_same, get_or-take, length-append, length-eq-zero_iff, length-replicate, length-set,
+    length-take_of_le, replicate, set, set-get_or, take-set_of_le, take_of_length-le
+from std.List use append-nil
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from native.Bits use bit_and-two-pow-sub-one
+from Rattle.fips203.specs.Fips203 use SampleNTT, SampleNTT_fuel
+from Rattle.sha3.specs.Sponge use output
+from Rattle.sha3.specs.Lemmas.Output use output-at
+from Rattle.mlkem.specs use reduced_below
+from Rattle.mlkem.types use hash-MlKemHashAlg as MlKemHashAlg
+from Rattle.mlkem.specs.Hash use absorbed_by, holds_by, stream
+from Rattle.mlkem.specs.Sample use accepted, sample_loop, sample_step, xof_byte
+from Rattle.mlkem.crate.proofs.Xof use SampleNTT-stream, sample_loop-done, sample_loop-step
+from Rattle.mlkem.crate.proofs.Lemmas use reduced_below-keep, reduced_below-take, reduced_below-zero
+from Rattle.mlkem.crate.needs use
+    ntt-poly_element_sample_ntt_from_shake128-sample-init-goal,
+    ntt-poly_element_sample_ntt_from_shake128-sample-preserved-goal,
+    ntt-poly_element_sample_ntt_from_shake128-rest-init-goal,
+    ntt-poly_element_sample_ntt_from_shake128-rest-preserved-goal,
+    ntt-poly_element_sample_ntt_from_shake128-returns-clause-sampled-goal,
+    ntt-impl-InternalComputationTemporaries-new-returns-clause-vectors-goal,
+    ntt-impl-InternalComputationTemporaries-new-returns-clause-polys-goal,
+    ntt-impl-InternalComputationTemporaries-new-returns-clause-accumulator-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+
+-- ── The accepted coefficients, as the twin's â ─────────────────────────────────────────
+
+pub accepted-length : (c : List ℕ) (j : ℕ) → length c ≡ 256 → j ≤ 256 → length (accepted c j) ≡ 256
+accepted-length c j lc le =
+  length-append (take j c) (replicate (256 - j) 0)
+    ∙ ap₂ (λ a b. a + b) (length-take_of_le j c (omega (lc, le))) (length-replicate (256 - j) 0)
+    ∙ omega le
+
+pub accepted-at : (c : List ℕ) (j k : ℕ) → length c ≡ 256 → j ≤ 256 → k < 256
+  → get_or (accepted c j) k 0 ≡ cond (ltb k j) (get_or c k 0) 0
+accepted-at c j k lc le lk =
+  let lt : length (take j c) ≡ j = length-take_of_le j c (omega (lc, le)) in
+  let cases : (k < j) ⊎ (j ≤ k) = omega in
+  elim cases [
+    inl a ↦
+      let e : ltb k j ≡ true = grind a in
+      get_or-append (take j c) (replicate (256 - j) 0) 0 k (omega (a, lt))
+        ∙ get_or-take j c k 0 a
+        ∙ ap (λ b. cond b (get_or c k 0) 0) (sym e)
+  | inr b ↦
+      let e : ltb k j ≡ false = grind b in
+      get_or-append_right (take j c) (replicate (256 - j) 0) 0 k (omega (b, lt))
+        ∙ get_or-replicate 0 0 (256 - j) (omega (b, lt, lk))
+        ∙ ap (λ x. cond x (get_or c k 0) 0) (sym e)
+  ]
+
+-- Accepting v at j.
+pub accepted-set : (c : List ℕ) (i v : ℕ) → i < 256 → length c ≡ 256
+  → accepted (set c i v) (i + 1) ≡ set (accepted c i) i v
+accepted-set c i v lt lc =
+  let c' = set c i v in
+  let lc' : length c' ≡ 256 = length-set c i v ∙ lc in
+  let la : length (accepted c i) ≡ 256 = accepted-length c i lc (omega lt) in
+  ext_get_or 0 (accepted c' (i + 1)) (set (accepted c i) i v)
+    (accepted-length c' (i + 1) lc' (omega lt) ∙ sym (length-set (accepted c i) i v ∙ la))
+    (λ k hk.
+      let lk : k < 256 = omega (hk, accepted-length c' (i + 1) lc' (omega lt)) in
+      let left = accepted-at c' (i + 1) k lc' (omega lt) lk in
+      let cases : (k < i) ⊎ ((k ≡ i) ⊎ (i < k)) = omega in
+      elim cases [
+        inl a ↦
+          let e1 : ltb k (i + 1) ≡ true = grind a in
+          let e2 : ltb k i ≡ true = grind a in
+          left ∙ ap (λ b. cond b (get_or c' k 0) 0) e1
+            ∙ get_or-set-ne c i k v 0 (λ q. absurd (omega (q, a)))
+            ∙ ap (λ b. cond b (get_or c k 0) 0) (sym e2)
+            ∙ sym (accepted-at c i k lc (omega lt) lk)
+            ∙ sym (get_or-set-ne (accepted c i) i k v 0 (λ q. absurd (omega (q, a))))
+      | inr r ↦ elim r [
+          inl same ↦
+            let e1 : ltb k (i + 1) ≡ true = grind same in
+            left ∙ ap (λ b. cond b (get_or c' k 0) 0) e1
+              ∙ ap (λ x. get_or c' x 0) same
+              ∙ get_or-set_same c i v 0 (omega (lt, lc))
+              ∙ sym (get_or-set_same (accepted c i) i v 0 (omega (lt, la)))
+              ∙ ap (λ x. get_or (set (accepted c i) i v) x 0) (sym same)
+        | inr b ↦
+            let e1 : ltb k (i + 1) ≡ false = grind b in
+            let e2 : ltb k i ≡ false = grind b in
+            left ∙ ap (λ x. cond x (get_or c' k 0) 0) e1
+              ∙ ap (λ x. cond x (get_or c k 0) 0) (sym e2)
+              ∙ sym (accepted-at c i k lc (omega lt) lk)
+              ∙ sym (get_or-set-ne (accepted c i) i k v 0 (λ q. absurd (omega (q, b))))
+        ]
+      ])
+
+-- A candidate written at j and not accepted leaves â as it was.
+pub accepted-same : (c : List ℕ) (i v : ℕ) → accepted (set c i v) i ≡ accepted c i
+accepted-same c i v = ap (λ l. l ++ replicate (256 - i) 0) (take-set_of_le i c i v (omega))
+
+-- The zeros written after the steps run out are â's own.
+pub accepted-zero : (c : List ℕ) (i : ℕ) → i < 256 → length c ≡ 256 → accepted (set c i 0) (i + 1) ≡ accepted c i
+accepted-zero c i lt lc =
+  let z : get_or (accepted c i) i 0 ≡ 0 =
+    accepted-at c i i lc (omega lt) lt ∙ ap (λ b. cond b (get_or c i 0) 0) (let e : ltb i i ≡ false = grind in e) in
+  accepted-set c i 0 lt lc ∙ ap (set (accepted c i) i) (sym z) ∙ set-get_or (accepted c i) i 0
+
+pub accepted-full : (c : List ℕ) → length c ≡ 256 → accepted c 256 ≡ c
+accepted-full c lc =
+  let nil : replicate 0 0 ≡ [] = (length-eq-zero_iff (replicate 0 0)).0 (length-replicate 0 0) in
+  ap₂ (λ a b. a ++ b) (take_of_length-le c {i = 256} (omega lc)) nil ∙ append-nil c
+
+-- ── One step of the code is one step of the twin ───────────────────────────────────────
+
+-- The code writes the first candidate at i, and moves on if it is below q; if that leaves room,
+-- it writes the second at the new i, and moves on if it is below q.
+pub step-accepted : (b0 b1 : Bool) (c : List ℕ) (i s0 s1 i₁ i₂ : ℕ) (c₂ : List ℕ)
+  → ltb s0 3329 ≡ b0 → ltb s1 3329 ≡ b1 → i < 256 → length c ≡ 256 → reduced_below c i
+  → i₁ ≡ i + cond b0 1 0
+  → ((i₁ < 256) × (c₂ ≡ set (set c i s0) i₁ s1) × (i₂ ≡ i₁ + cond b1 1 0))
+    ⊎ ((256 ≤ i₁) × (c₂ ≡ set c i s0) × (i₂ ≡ i₁))
+  → ((i₂, accepted c₂ i₂) ≡ sample_step s0 s1 i (accepted c i))
+    × (i₂ ≤ 256) × reduced_below c₂ i₂ × (length c₂ ≡ 256)
+step-accepted true true c i s0 s1 i₁ i₂ c₂ e0 e1 lt lc red ei h =
+  let â = accepted c i in
+  let c1 = set c i s0 in
+  let lc1 : length c1 ≡ 256 = length-set c i s0 ∙ lc in
+  let small0 : s0 < 3329 = grind e0 in
+  let small1 : s1 < 3329 = grind e1 in
+  let red1 : reduced_below c1 (i + 1) = reduced_below-take c i s0 red small0 in
+  elim h [
+    inl a ↦
+      let e1i : i₁ ≡ i + 1 = omega ei in
+      let room : ltb (suc i) 256 ≡ true = grind (a.0, e1i) in
+      let twin : sample_step s0 s1 i â ≡ (suc (suc i), set (set â i s0) (suc i) s1) = rw (e0, e1, room) refl in
+      let cc : c₂ ≡ set c1 (i + 1) s1 = a.1 ∙ ap (λ x. set c1 x s1) e1i in
+      let acc : accepted c₂ i₂ ≡ set (set â i s0) (suc i) s1 =
+        ap₂ (λ l x. accepted l x) cc (let e : i₂ ≡ (i + 1) + 1 = omega (a.2, e1i) in e)
+          ∙ accepted-set c1 (i + 1) s1 (omega (a.0, e1i)) lc1
+          ∙ ap (λ l. set l (i + 1) s1) (accepted-set c i s0 lt lc)
+          ∙ ap (λ x. set (set â i s0) x s1) (let e : i + 1 ≡ suc i = omega in e) in
+      ( ap₂ (λ x l. (x, l)) (let e : i₂ ≡ suc (suc i) = omega (a.2, e1i) in e) acc ∙ sym twin
+      , omega (a.2, a.0, e1i)
+      , subst (λ l. reduced_below l i₂) (sym cc)
+          (subst (λ x. reduced_below (set c1 (i + 1) s1) x) (let e : (i + 1) + 1 ≡ i₂ = omega (a.2, e1i) in e)
+            (reduced_below-take c1 (i + 1) s1 red1 small1))
+      , ap length cc ∙ length-set c1 (i + 1) s1 ∙ lc1
+      )
+  | inr b ↦
+      let e1i : i₁ ≡ i + 1 = omega ei in
+      let full : ltb (suc i) 256 ≡ false = grind (b.0, e1i) in
+      let twin : sample_step s0 s1 i â ≡ (suc i, set â i s0) = rw (e0, e1, full) refl in
+      let ii : i₂ ≡ i + 1 = b.2 ∙ e1i in
+      ( ap₂ (λ x l. (x, l)) (ii ∙ omega) (ap₂ (λ l x. accepted l x) b.1 ii ∙ accepted-set c i s0 lt lc) ∙ sym twin
+      , omega (ii, lt)
+      , subst (λ l. reduced_below l i₂) (sym b.1) (subst (λ x. reduced_below c1 x) (sym ii) red1)
+      , ap length b.1 ∙ lc1
+      )
+  ]
+step-accepted true false c i s0 s1 i₁ i₂ c₂ e0 e1 lt lc red ei h =
+  let â = accepted c i in
+  let c1 = set c i s0 in
+  let lc1 : length c1 ≡ 256 = length-set c i s0 ∙ lc in
+  let small0 : s0 < 3329 = grind e0 in
+  let red1 : reduced_below c1 (i + 1) = reduced_below-take c i s0 red small0 in
+  let twin : sample_step s0 s1 i â ≡ (suc i, set â i s0) = rw (e0, e1) refl in
+  let e1i : i₁ ≡ i + 1 = omega ei in
+  elim h [
+    inl a ↦
+      let cc : c₂ ≡ set c1 (i + 1) s1 = a.1 ∙ ap (λ x. set c1 x s1) e1i in
+      let ii : i₂ ≡ i + 1 = omega (a.2, e1i) in
+      ( ap₂ (λ x l. (x, l)) (ii ∙ omega)
+          (ap₂ (λ l x. accepted l x) cc ii ∙ accepted-same c1 (i + 1) s1 ∙ accepted-set c i s0 lt lc) ∙ sym twin
+      , omega (ii, lt)
+      , subst (λ l. reduced_below l i₂) (sym cc) (subst (λ x. reduced_below (set c1 (i + 1) s1) x) (sym ii)
+          (reduced_below-keep c1 (i + 1) s1 red1))
+      , ap length cc ∙ length-set c1 (i + 1) s1 ∙ lc1
+      )
+  | inr b ↦
+      let ii : i₂ ≡ i + 1 = b.2 ∙ e1i in
+      ( ap₂ (λ x l. (x, l)) (ii ∙ omega) (ap₂ (λ l x. accepted l x) b.1 ii ∙ accepted-set c i s0 lt lc) ∙ sym twin
+      , omega (ii, lt)
+      , subst (λ l. reduced_below l i₂) (sym b.1) (subst (λ x. reduced_below c1 x) (sym ii) red1)
+      , ap length b.1 ∙ lc1
+      )
+  ]
+step-accepted false true c i s0 s1 i₁ i₂ c₂ e0 e1 lt lc red ei h =
+  let â = accepted c i in
+  let c1 = set c i s0 in
+  let lc1 : length c1 ≡ 256 = length-set c i s0 ∙ lc in
+  let small1 : s1 < 3329 = grind e1 in
+  let room : ltb i 256 ≡ true = grind lt in
+  let twin : sample_step s0 s1 i â ≡ (suc i, set â i s1) = rw (e0, e1, room) refl in
+  let e1i : i₁ ≡ i = omega ei in
+  elim h [
+    inl a ↦
+      let cc : c₂ ≡ set c1 i s1 = a.1 ∙ ap (λ x. set c1 x s1) e1i in
+      let ii : i₂ ≡ i + 1 = omega (a.2, e1i) in
+      ( ap₂ (λ x l. (x, l)) (ii ∙ omega)
+          (ap₂ (λ l x. accepted l x) cc ii ∙ accepted-set c1 i s1 lt lc1 ∙ ap (λ l. set l i s1) (accepted-same c i s0)) ∙ sym twin
+      , omega (ii, lt)
+      , subst (λ l. reduced_below l i₂) (sym cc) (subst (λ x. reduced_below (set c1 i s1) x) (sym ii)
+          (reduced_below-take c1 i s1 (reduced_below-keep c i s0 red) small1))
+      , ap length cc ∙ length-set c1 i s1 ∙ lc1
+      )
+  | inr b ↦ absurd (omega (b.0, e1i, lt))
+  ]
+step-accepted false false c i s0 s1 i₁ i₂ c₂ e0 e1 lt lc red ei h =
+  let â = accepted c i in
+  let c1 = set c i s0 in
+  let lc1 : length c1 ≡ 256 = length-set c i s0 ∙ lc in
+  let twin : sample_step s0 s1 i â ≡ (i, â) = rw (e0, e1) refl in
+  let e1i : i₁ ≡ i = omega ei in
+  elim h [
+    inl a ↦
+      let cc : c₂ ≡ set c1 i s1 = a.1 ∙ ap (λ x. set c1 x s1) e1i in
+      let ii : i₂ ≡ i = omega (a.2, e1i) in
+      ( ap₂ (λ x l. (x, l)) ii
+          (ap₂ (λ l x. accepted l x) cc ii ∙ accepted-same c1 i s1 ∙ accepted-same c i s0) ∙ sym twin
+      , omega (ii, lt)
+      , subst (λ l. reduced_below l i₂) (sym cc) (subst (λ x. reduced_below (set c1 i s1) x) (sym ii)
+          (reduced_below-keep c1 i s1 (reduced_below-keep c i s0 red)))
+      , ap length cc ∙ length-set c1 i s1 ∙ lc1
+      )
+  | inr b ↦ absurd (omega (b.0, e1i, lt))
+  ]
+
+-- ── The loop ───────────────────────────────────────────────────────────────────────────
+
+pub ntt-poly_element_sample_ntt_from_shake128-sample-init {𝓁} :
+  ntt-poly_element_sample_ntt_from_shake128-sample-init-goal {𝓁}
+unfolding holds_by absorbed_by
+ntt-poly_element_sample_ntt_from_shake128-sample-init known =
+  let sl = known.steps_left.result in
+  let esl : sl ≡ 2 ^ 64 = known.steps_left.is in
+  let cbi = known.len-curr_buf_index.result in
+  let ecb : cbi ≡ 24 = known.len-curr_buf_index.ensures.value ∙ length-replicate 24 0 in
+  let c = known.args.pe_dst.old.c in
+  ( refl
+  , omega ecb
+  , omega ecb
+  , omega esl
+  , omega (ecb, esl)
+  , omega
+  , reduced_below-zero c
+  , known.ranges.pe_dst-c-length
+  , λ B ab.
+      ( (ab.0, inl (ab.1, (let e : 3 * (2 ^ 64 - sl) + 24 - cbi ≡ 0 = omega (ecb, esl) in e)))
+      , λ e lo hi. absurd (omega (lo, hi, ecb))
+      , ap₂ (λ f x. sample_loop f (xof_byte B) x 0 (accepted c 0)) esl (let e : 3 * (2 ^ 64 - sl) ≡ 0 = omega esl in e)
+          ∙ sym (SampleNTT-stream B)
+      )
+  )
+
+-- What holds after the buffer is refilled, or not.
+pub ntt-poly_element_sample_ntt_from_shake128-sample-preserved {𝓁} :
+  ntt-poly_element_sample_ntt_from_shake128-sample-preserved-goal {𝓁}
+unfolding holds_by stream absorbed_by
+ntt-poly_element_sample_ntt_from_shake128-sample-preserved known =
+  let S = known.sample in
+  let inv = S.invariant in
+  let sl = S.steps_left in
+  let sl' = known.steps_left-2.result in
+  let n = 3 * (2 ^ 64 - sl) in
+  let esl : sl' ≡ sl - 1 = known.steps_left-2.is in
+  let pos : 0 < sl = known.if-steps_left-gt0.is in
+  let ilt : S.i < 256 = known.if-i-lt256.is in
+  let IF = known.if-curr_buf_index-len in
+  let lbuf : length S.shake_output_buf ≡ 24 = known.ranges-sample.shake_output_buf-length in
+  let elen : known.len.result ≡ 24 = known.len.ensures.value ∙ lbuf in
+  let alg0 : S.p_state.alg ≡ known.args.p_state.old.alg = inv.0 in
+  let after : (IF.curr_buf_index ≤ 21) × (IF.curr_buf_index % 3 ≡ 0) × (IF.curr_buf_index ≤ n + 24)
+            × (IF.p_state.alg ≡ known.args.p_state.old.alg)
+            × ((B : List ℕ) → absorbed_by known.args.p_state.old B →
+                 holds_by IF.p_state B (n + 24 - IF.curr_buf_index)
+               × ((e : ℕ) → IF.curr_buf_index ≤ e → e < 24
+                   → get_or IF.shake_output_buf e 0 ≡ xof_byte B (n + e - IF.curr_buf_index))) =
+    elim IF.branch [
+      inl w ↦
+        let cb24 : S.curr_buf_index ≡ 24 = w.if-curr_buf_index-len.is ∙ elen in
+        let alg1 : w.borrow-extract-then-curr_buf_index-len.new.alg ≡ known.args.p_state.old.alg = w.extract.ensures.value ∙ alg0 in
+        let shake : S.p_state.alg ≡ MlKemHashAlg.Shake128 = alg0 ∙ known.requires in
+        rw (w.p_state-is, w.shake_output_buf-is, w.curr_buf_index-is)
+          ( omega
+          , omega
+          , omega
+          , alg1
+          , λ B ab.
+              let h : holds_by S.p_state B n =
+                subst (λ x. holds_by S.p_state B x) (let e : n + 24 - S.curr_buf_index ≡ n = omega cb24 in e) (inv.8 B ab).0 in
+              let L = output 168 31 B (n + 24) in
+              let out : w.borrow-extract.new ≡ drop n L =
+                w.extract.ensures.output B n h
+                  ∙ ap (λ x. drop n (stream x B (n + length S.shake_output_buf))) shake
+                  ∙ ap (λ m. drop n (output 168 31 B (n + m))) lbuf in
+              ( subst (λ x. holds_by w.borrow-extract-then-curr_buf_index-len.new B x)
+                  (let e : n + length S.shake_output_buf ≡ n + 24 - 0 = omega lbuf in e)
+                  (w.extract.ensures.squeezed B n h refl)
+              , λ e lo hi.
+                  ap (λ l. get_or l e 0) out
+                    ∙ get_or-drop n L e 0
+                    ∙ output-at 168 31 B (n + 24) (n + e) (omega) (omega) (refl) (inr refl) (omega hi)
+                    ∙ ap (xof_byte B) (let q : n + e ≡ n + e - 0 = omega in q)
+              )
+          )
+    | inr w ↦
+        let ne : ¬ (S.curr_buf_index ≡ 24) = λ q. w.if-curr_buf_index-len.is (q ∙ sym elen) in
+        rw (w.p_state-is, w.shake_output_buf-is, w.curr_buf_index-is)
+          ( omega (inv.1, inv.2, ne)
+          , inv.2
+          , inv.4
+          , alg0
+          , λ B ab. ((inv.8 B ab).0, (inv.8 B ab).1)
+          )
+    ] in
+  let cb = IF.curr_buf_index in
+  let buf = IF.shake_output_buf in
+  let s0 = known.sample0.result in
+  let s1 = known.sample1.result in
+  let ld = known.load_u16_le.ensures in
+  let ld2 = known.load_u16_le-then-steps_left-gt0.ensures in
+  let s0v : s0 ≡ get_or buf cb 0 + 256 * (get_or buf (cb + 1) 0 % 16) =
+    known.sample0.is ∙ bit_and-two-pow-sub-one 12 known.load_u16_le.result ∙ omega (ld.value, ld.bytes.0) in
+  let s1v : s1 ≡ get_or buf (cb + 1) 0 / 16 + 16 * get_or buf (cb + 1 + 1) 0 =
+    known.sample1.is ∙ omega (ld2.value, ld2.bytes.0) in
+  let I2 = known.if-i-lt256-then-steps_left-gt0 in
+  let ei : known.i.result ≡ S.i + cond (ltb s0 3329) 1 0 = known.i.is in
+  let cases : ((known.i.result < 256) × (I2.pe_dst-c ≡ set (set S.pe_dst-c S.i s0) known.i.result s1)
+                × (I2.i ≡ known.i.result + cond (ltb s1 3329) 1 0))
+            ⊎ ((256 ≤ known.i.result) × (I2.pe_dst-c ≡ set S.pe_dst-c S.i s0) × (I2.i ≡ known.i.result)) =
+    elim I2.branch [
+      inl w ↦ inl (w.if-i-lt256-then-steps_left-gt0.is, w.pe_dst-c-is, w.i-is ∙ w.i-2.is)
+    | inr w ↦ inr (w.if-i-lt256-then-steps_left-gt0.is, w.pe_dst-c-is, w.i-is)
+    ] in
+  let st = step-accepted (ltb s0 3329) (ltb s1 3329) S.pe_dst-c S.i s0 s1 known.i.result I2.i I2.pe_dst-c refl refl
+    ilt inv.7 inv.6 ei cases in
+  let n' = 3 * (2 ^ 64 - sl') in
+  let en : n' ≡ n + 3 = omega (esl, pos, inv.3) in
+  ( after.3
+  , omega (known.curr_buf_index.is, after.0)
+  , omega (known.curr_buf_index.is, after.1)
+  , omega (esl, inv.3)
+  , omega (known.curr_buf_index.is, after.2, en)
+  , st.1
+  , st.2
+  , st.3
+  , λ B ab.
+      let a = after.4 B ab in
+      let s = xof_byte B in
+      let b0 : get_or buf cb 0 ≡ s n = a.1 cb (omega) (omega after.0) ∙ ap s (let e : n + cb - cb ≡ n = omega in e) in
+      let b1 : get_or buf (cb + 1) 0 ≡ s (n + 1) = a.1 (cb + 1) (omega) (omega after.0) ∙ ap s (let e : n + (cb + 1) - cb ≡ n + 1 = omega in e) in
+      let b2 : get_or buf (cb + 1 + 1) 0 ≡ s (n + 2) = a.1 (cb + 1 + 1) (omega) (omega after.0) ∙ ap s (let e : n + (cb + 1 + 1) - cb ≡ n + 2 = omega in e) in
+      let d0 : s0 ≡ s n + 256 * (s (n + 1) % 16) = s0v ∙ ap₂ (λ x y. x + 256 * (y % 16)) b0 b1 in
+      let d1 : s1 ≡ s (n + 1) / 16 + 16 * s (n + 2) = s1v ∙ ap₂ (λ x y. x / 16 + 16 * y) b1 b2 in
+      let â = accepted S.pe_dst-c S.i in
+      let r = sample_step (s n + 256 * (s (n + 1) % 16)) (s (n + 1) / 16 + 16 * s (n + 2)) S.i â in
+      let rr : (I2.i, accepted I2.pe_dst-c I2.i) ≡ r = st.0 ∙ ap₂ (λ x y. sample_step x y S.i â) d0 d1 in
+      let esuc : suc sl' ≡ sl = omega (esl, pos) in
+      ( subst (λ x. holds_by IF.p_state B x)
+          (let e : n + 24 - cb ≡ n' + 24 - known.curr_buf_index.result = omega (en, after.2, known.curr_buf_index.is) in e) a.0
+      , λ e lo hi. a.1 e (omega (lo, known.curr_buf_index.is)) hi
+          ∙ ap s (let q : n + e - cb ≡ n' + e - known.curr_buf_index.result = omega (en, known.curr_buf_index.is, lo, after.2) in q)
+      , ap (λ x. sample_loop sl' s x I2.i (accepted I2.pe_dst-c I2.i)) en
+          ∙ ap₂ (λ x l. sample_loop sl' s (n + 3) x l) (ap (λ p. p.0) rr) (ap (λ p. p.1) rr)
+          ∙ sym (sample_loop-step sl' s n S.i â ilt)
+          ∙ ap (λ f. sample_loop f s n S.i â) esuc
+          ∙ (inv.8 B ab).2
+      )
+  )
+
+pub ntt-poly_element_sample_ntt_from_shake128-rest-init {𝓁} :
+  ntt-poly_element_sample_ntt_from_shake128-rest-init-goal {𝓁}
+ntt-poly_element_sample_ntt_from_shake128-rest-init known =
+  let S = known.sample in
+  let inv = S.invariant in
+  let n = 3 * (2 ^ 64 - S.steps_left) in
+  let stop : (256 ≤ S.i) ⊎ (S.steps_left ≡ 0) =
+    elim known.not-then-i-lt256.branch [
+      inl w ↦ inl w.if-i-lt256.is
+    | inr w ↦ inr (omega w.if-steps_left-gt0.is)
+    ] in
+  ( inv.5
+  , inv.6
+  , inv.7
+  , λ B ab.
+      sym (sample_loop-done S.steps_left (xof_byte B) n S.i (accepted S.pe_dst-c S.i) stop) ∙ (inv.8 B ab).2
+  )
+
+pub ntt-poly_element_sample_ntt_from_shake128-rest-preserved {𝓁} :
+  ntt-poly_element_sample_ntt_from_shake128-rest-preserved-goal {𝓁}
+ntt-poly_element_sample_ntt_from_shake128-rest-preserved known =
+  let R = known.rest in
+  let inv = R.invariant in
+  let lt : R.i < 256 = known.rest-test.is in
+  let ei : known.i.result ≡ R.i + 1 = known.i.is in
+  ( omega (ei, lt)
+  , subst (λ x. reduced_below (set R.pe_dst-c R.i 0) x) (sym ei) (reduced_below-take R.pe_dst-c R.i 0 inv.1 (omega))
+  , length-set R.pe_dst-c R.i 0 ∙ inv.2
+  , λ B ab.
+      ap (λ x. accepted (set R.pe_dst-c R.i 0) x) ei ∙ accepted-zero R.pe_dst-c R.i lt inv.2 ∙ inv.3 B ab
+  )
+
+pub ntt-poly_element_sample_ntt_from_shake128-returns-clause-sampled {𝓁} :
+  ntt-poly_element_sample_ntt_from_shake128-returns-clause-sampled-goal {𝓁}
+ntt-poly_element_sample_ntt_from_shake128-returns-clause-sampled known B ab =
+  let R = known.rest in
+  let inv = R.invariant in
+  let full : 256 ≡ R.i = omega (known.rest-test.is, inv.0) in
+  ap (λ p. p.c) known.end-pe_dst
+    ∙ sym (accepted-full R.pe_dst-c inv.2)
+    ∙ ap (accepted R.pe_dst-c) full
+    ∙ inv.3 B ab
+
+-- ── The temporaries' constructor ───────────────────────────────────────────────────────
+
+pub ntt-impl-InternalComputationTemporaries-new-returns-clause-vectors {𝓁} :
+  ntt-impl-InternalComputationTemporaries-new-returns-clause-vectors-goal {𝓁}
+unfolding replicate
+ntt-impl-InternalComputationTemporaries-new-returns-clause-vectors known = (refl, refl)
+
+pub ntt-impl-InternalComputationTemporaries-new-returns-clause-polys {𝓁} :
+  ntt-impl-InternalComputationTemporaries-new-returns-clause-polys-goal {𝓁}
+unfolding replicate
+ntt-impl-InternalComputationTemporaries-new-returns-clause-polys known = (refl, refl)
+
+pub ntt-impl-InternalComputationTemporaries-new-returns-clause-accumulator {𝓁} :
+  ntt-impl-InternalComputationTemporaries-new-returns-clause-accumulator-goal {𝓁}
+ntt-impl-InternalComputationTemporaries-new-returns-clause-accumulator known i v at =
+  let b = at_bound (replicate 256 0) i at in
+  let e = at_replicate {A = ℕ} 256 i 0 (omega (b, length-replicate {A = ℕ} 256 0)) in
+  grind_qf only (at, e)
