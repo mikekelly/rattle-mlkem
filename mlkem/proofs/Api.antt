@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Api ⦃this_target : ThisTarget⦄ where
+
+-- The workflow (src/workflow.rt): key generation exports the generated key's two formats, which
+-- are the twin's ML-KEM.KeyGen_internal (Algorithm 16).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.List use append_assoc
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from Rattle.fips203.specs.Fips203 use H, KeyGen_internal, K_PKE_KeyGen, ParameterSet
+from Rattle.mlkem.specs use fips_set, generated, rows_of, set_of
+from Rattle.mlkem.types use key-Key as KeyValue, key-Params as Params
+from Rattle.mlkem.crate.needs use workflow-alice_setup-returns-clause-generated-goal
+
+-- The exported keys of a generated key are the twin's (ek, dk).
+pub exported : (P : ParameterSet) (d z S T ρ h z' enc dec : List ℕ)
+  → (T ++ ρ ≡ (K_PKE_KeyGen P d).0) → (S ≡ (K_PKE_KeyGen P d).1) → (h ≡ H (K_PKE_KeyGen P d).0) → (z' ≡ z)
+  → enc ≡ T ++ ρ → dec ≡ S ++ (T ++ (ρ ++ (h ++ z')))
+  → (enc, dec) ≡ KeyGen_internal P d z
+unfolding KeyGen_internal
+exported P d z S T ρ h z' enc dec e0 e1 e2 e3 ee ed =
+  let ek = (K_PKE_KeyGen P d).0 in
+  let dk : dec ≡ (K_PKE_KeyGen P d).1 ++ ek ++ H ek ++ z =
+    ed ∙ ap (λ x. S ++ x) (sym (append_assoc T ρ (h ++ z'))) ∙ sym (append_assoc S (T ++ ρ) (h ++ z')) ∙ sym (append_assoc (S ++ (T ++ ρ)) h z')
+      ∙ ap₂ (λ a b. (a ++ b) ++ z') (ap₂ (λ x y. x ++ y) e1 e0) e2 ∙ ap (λ x. ((K_PKE_KeyGen P d).1 ++ ek) ++ H ek ++ x) e3 in
+  ap₂ (λ a b. (a, b)) (ee ∙ e0) dk
+
+pub workflow-alice_setup-returns-clause-generated {𝓁} : workflow-alice_setup-returns-clause-generated-goal {𝓁}
+workflow-alice_setup-returns-clause-generated known le ld =
+  let seed = known.args.seed.now in
+  let k0 = known.key_allocate-key.result in
+  let k1 = known.borrow-key_set_value.new in
+  let ks = known.key_set_value.ensures.seed refl known.ranges.seed-length in
+  let fr : k1.params ≡ k0.params = known.key_set_value.ensures.frame in
+  let rows : k1.params.n_rows ≡ rows_of known.args.params = ap (λ p. p.n_rows) fr ∙ known.key_allocate-key.ensures.value in
+  let pset : set_of k1 ≡ fips_set known.args.params = ap (λ p. fips_set p.params) fr ∙ ap fips_set known.key_allocate-key.ensures.set in
+  let ee = known.key_get_value.ensures.encapsulation_key refl (le ∙ ap (λ m. 384 * m + 32) (sym rows)) in
+  let ed = known.key_get_value-2.ensures.decapsulation_key refl (ld ∙ ap (λ m. 2 * (384 * m) + 3 * 32) (sym rows)) ks.1 in
+  let g = ks.2 in
+  subst (λ P. (known.args.enc.new, known.args.dec.new) ≡ KeyGen_internal P (take 32 seed) (drop 32 seed)) pset
+    (exported (set_of k1) (take 32 seed) (drop 32 seed) _ _ k1.public_seed k1.encaps_key_hash k1.private_random
+      known.args.enc.new known.args.dec.new g.0 g.1 g.2 g.3 (known.end-enc ∙ ee.1) (known.end-dec ∙ ed.1))

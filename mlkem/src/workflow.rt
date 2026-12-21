@@ -21,11 +21,19 @@ use crate::common::*;
 use crate::key;
 use crate::key::{Format, Params};
 
-/// **Alice.** Full key from `seed`, exported as (public, private) blobs.
+ghost { use Rattle.fips203.specs.Fips203 as fips };
+
+/// **Alice.** Full key from `seed`, exported as (public, private) blobs: FIPS 203's
+/// ML-KEM.KeyGen_internal(d, z) for `seed` = d ‖ z.
 fn alice_setup(params: Params, seed: &[u8; 64], enc: &mut [u8], dec: &mut [u8]) -> bool
     ensures {
         (length enc.old ≡ 384 * specs.rows_of params + 32)
         → (length dec.old ≡ 2 * (384 * specs.rows_of params) + 3 * 32) → result ≡ true
+    }
+    ensures generated {
+        (length enc.old ≡ 384 * specs.rows_of params + 32)
+        → (length dec.old ≡ 2 * (384 * specs.rows_of params) + 3 * 32)
+        → (enc.new, dec.new) ≡ fips.KeyGen_internal (specs.fips_set params) (take 32 seed.now) (drop 32 seed.now)
     }
 {
     let mut key = key::key_allocate(params);
@@ -41,8 +49,20 @@ fn alice_setup(params: Params, seed: &[u8; 64], enc: &mut [u8], dec: &mut [u8]) 
     true
 }
 
-/// **Bob.** Import a public blob and encapsulate.
-fn bob_encapsulate(params: Params, ek: &[u8], r: &[u8; 32], secret: &mut [u8; 32], ct: &mut [u8]) -> bool {
+/// **Bob.** Import a public blob and encapsulate: FIPS 203's §7.2 check, then
+/// ML-KEM.Encaps_internal(ek, m) for `r` = m.
+fn bob_encapsulate(params: Params, ek: &[u8], r: &[u8; 32], secret: &mut [u8; 32], ct: &mut [u8]) -> bool
+    ensures checked {
+        (length ek.now ≡ 384 * specs.rows_of params + 32)
+        → (length ct.old ≡ specs.ciphertext_size (specs.internal_params params))
+        → result ≡ fips.Encaps_KeyCheck (specs.fips_set params) ek.now
+    }
+    ensures encapsulated {
+        (length ek.now ≡ 384 * specs.rows_of params + 32)
+        → (length ct.old ≡ specs.ciphertext_size (specs.internal_params params))
+        → result ≡ true → (secret.new, ct.new) ≡ fips.Encaps_internal (specs.fips_set params) ek.now r.now
+    }
+{
     let mut key = key::key_allocate(params);
     if crate::key_set_value(ek, Format::EncapsulationKey, &mut key) != Error::NoError {
         return false;
@@ -50,8 +70,20 @@ fn bob_encapsulate(params: Params, ek: &[u8], r: &[u8; 32], secret: &mut [u8; 32
     crate::encapsulate_ex(&key, r, secret, ct) == Error::NoError
 }
 
-/// **Alice (recipient).** Load the decapsulation-key blob and decapsulate Bob's ciphertext.
-fn alice_decapsulate(params: Params, dk: &[u8], ct: &[u8], secret: &mut [u8; 32]) -> bool {
+/// **Alice (recipient).** Load the decapsulation-key blob and decapsulate Bob's ciphertext:
+/// the import's checks (specs.dk_accepted), then ML-KEM.Decaps_internal(dk, c).
+fn alice_decapsulate(params: Params, dk: &[u8], ct: &[u8], secret: &mut [u8; 32]) -> bool
+    ensures checked {
+        (length dk.now ≡ 2 * (384 * specs.rows_of params) + 3 * 32)
+        → (length ct.now ≡ specs.ciphertext_size (specs.internal_params params))
+        → result ≡ specs.dk_accepted (specs.fips_set params) dk.now
+    }
+    ensures decapsulated {
+        (length dk.now ≡ 2 * (384 * specs.rows_of params) + 3 * 32)
+        → (length ct.now ≡ specs.ciphertext_size (specs.internal_params params))
+        → result ≡ true → secret.new ≡ fips.Decaps_internal (specs.fips_set params) dk.now ct.now
+    }
+{
     let mut key = key::key_allocate(params);
     if crate::key_set_value(dk, Format::DecapsulationKey, &mut key) != Error::NoError {
         return false;
@@ -59,36 +91,56 @@ fn alice_decapsulate(params: Params, dk: &[u8], ct: &[u8], secret: &mut [u8; 32]
     crate::decapsulate(&key, ct, secret) == Error::NoError
 }
 
-/// ML-KEM-768 key generation from `seed` = d ‖ z.
-pub fn generate_768(seed: &[u8; 64], ek: &mut [u8; 1184], dk: &mut [u8; 2400]) {
+/// ML-KEM-768 key generation from `seed` = d ‖ z: FIPS 203's ML-KEM.KeyGen_internal(d, z).
+pub fn generate_768(seed: &[u8; 64], ek: &mut [u8; 1184], dk: &mut [u8; 2400])
+    ensures { (ek.new, dk.new) ≡ fips.KeyGen_internal fips.ML_KEM_768 (take 32 seed.now) (drop 32 seed.now) }
+{
     let ok = alice_setup(Params::MlKem768, seed, ek, dk);
     prove! { ok ≡ true };
 }
 
-/// ML-KEM-768 encapsulation with randomness `m`. False if `ek` fails the modulus check.
-pub fn encapsulate_768(ek: &[u8; 1184], m: &[u8; 32], ct: &mut [u8; 1088], secret: &mut [u8; 32]) -> bool {
+/// ML-KEM-768 encapsulation with randomness `m`: false if `ek` fails FIPS 203's modulus check
+/// (§7.2), and otherwise true, with (secret, ct) = ML-KEM.Encaps_internal(ek, m).
+pub fn encapsulate_768(ek: &[u8; 1184], m: &[u8; 32], ct: &mut [u8; 1088], secret: &mut [u8; 32]) -> bool
+    ensures checked { result ≡ fips.Encaps_KeyCheck fips.ML_KEM_768 ek.now }
+    ensures encapsulated { result ≡ true → (secret.new, ct.new) ≡ fips.Encaps_internal fips.ML_KEM_768 ek.now m.now }
+{
     bob_encapsulate(Params::MlKem768, ek, m, secret, ct)
 }
 
-/// ML-KEM-768 decapsulation. False if `dk` fails the hash check (or holds a coefficient not
-/// below q); otherwise true, with implicit rejection on a bad ciphertext.
-pub fn decapsulate_768(dk: &[u8; 2400], ct: &[u8; 1088], secret: &mut [u8; 32]) -> bool {
+/// ML-KEM-768 decapsulation: false if `dk` fails FIPS 203's hash check (§7.3), or, as SymCrypt's
+/// import checks, the modulus check on its ŝ or t̂ (specs.dk_accepted); otherwise true, with
+/// secret = ML-KEM.Decaps_internal(dk, ct), so implicit rejection on a bad ciphertext.
+pub fn decapsulate_768(dk: &[u8; 2400], ct: &[u8; 1088], secret: &mut [u8; 32]) -> bool
+    ensures checked { result ≡ specs.dk_accepted fips.ML_KEM_768 dk.now }
+    ensures decapsulated { result ≡ true → secret.new ≡ fips.Decaps_internal fips.ML_KEM_768 dk.now ct.now }
+{
     alice_decapsulate(Params::MlKem768, dk, ct, secret)
 }
 
-/// ML-KEM-1024 key generation from `seed` = d ‖ z.
-pub fn generate_1024(seed: &[u8; 64], ek: &mut [u8; 1568], dk: &mut [u8; 3168]) {
+/// ML-KEM-1024 key generation from `seed` = d ‖ z: FIPS 203's ML-KEM.KeyGen_internal(d, z).
+pub fn generate_1024(seed: &[u8; 64], ek: &mut [u8; 1568], dk: &mut [u8; 3168])
+    ensures { (ek.new, dk.new) ≡ fips.KeyGen_internal fips.ML_KEM_1024 (take 32 seed.now) (drop 32 seed.now) }
+{
     let ok = alice_setup(Params::MlKem1024, seed, ek, dk);
     prove! { ok ≡ true };
 }
 
-/// ML-KEM-1024 encapsulation with randomness `m`. False if `ek` fails the modulus check.
-pub fn encapsulate_1024(ek: &[u8; 1568], m: &[u8; 32], ct: &mut [u8; 1568], secret: &mut [u8; 32]) -> bool {
+/// ML-KEM-1024 encapsulation with randomness `m`: false if `ek` fails FIPS 203's modulus check
+/// (§7.2), and otherwise true, with (secret, ct) = ML-KEM.Encaps_internal(ek, m).
+pub fn encapsulate_1024(ek: &[u8; 1568], m: &[u8; 32], ct: &mut [u8; 1568], secret: &mut [u8; 32]) -> bool
+    ensures checked { result ≡ fips.Encaps_KeyCheck fips.ML_KEM_1024 ek.now }
+    ensures encapsulated { result ≡ true → (secret.new, ct.new) ≡ fips.Encaps_internal fips.ML_KEM_1024 ek.now m.now }
+{
     bob_encapsulate(Params::MlKem1024, ek, m, secret, ct)
 }
 
-/// ML-KEM-1024 decapsulation. False if `dk` fails the hash check (or holds a coefficient not
-/// below q); otherwise true, with implicit rejection on a bad ciphertext.
-pub fn decapsulate_1024(dk: &[u8; 3168], ct: &[u8; 1568], secret: &mut [u8; 32]) -> bool {
+/// ML-KEM-1024 decapsulation: false if `dk` fails FIPS 203's hash check (§7.3), or, as SymCrypt's
+/// import checks, the modulus check on its ŝ or t̂ (specs.dk_accepted); otherwise true, with
+/// secret = ML-KEM.Decaps_internal(dk, ct), so implicit rejection on a bad ciphertext.
+pub fn decapsulate_1024(dk: &[u8; 3168], ct: &[u8; 1568], secret: &mut [u8; 32]) -> bool
+    ensures checked { result ≡ specs.dk_accepted fips.ML_KEM_1024 dk.now }
+    ensures decapsulated { result ≡ true → secret.new ≡ fips.Decaps_internal fips.ML_KEM_1024 dk.now ct.now }
+{
     alice_decapsulate(Params::MlKem1024, dk, ct, secret)
 }
