@@ -11,11 +11,12 @@ local_path_override(
     path = "../rattle/rattle",
 )
 
-# SHA-3 and SHAKE, and the FIPS 202 twin that this repository's specification builds on.
+# SHA-3 and SHAKE, and the FIPS 202 twin that this repository's specification builds on. At this
+# commit rattle-sha3's sponge (KeccakState) and one-shot functions are proved against that twin.
 bazel_dep(name = "rattle_sha3")
 git_override(
     module_name = "rattle_sha3",
-    commit = "4a6ba8deee3cd09cb746fdc469b66812738e2a46",
+    commit = "74185faa48d67e42f3b32d1404e2fdb7fa183626",
     remote = "https://github.com/mikekelly/rattle-sha3.git",
 )
 
