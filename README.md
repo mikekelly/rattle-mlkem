@@ -9,35 +9,35 @@ The code is ported from Microsoft SymCrypt's Lean-verified Rust (the `feature/ve
 branch), with a specification transliterated from SymCrypt's Lean spec and re-proved in AnTT.
 SHA-3 and SHAKE come from [rattle-sha3](https://github.com/mikekelly/rattle-sha3).
 
-**Status.** Research code. It has not been audited, Rattle makes no claim about timing (so
-constant time is not proved), and the top-level functions are tested, not proved, against
-FIPS 203. Read [the claims](docs/CLAIMS.md) before relying on it.
+**Status.** Research code. It has not been audited, and Rattle makes no claim about timing (so
+constant time is not proved). The public functions are proved against the FIPS 203 twin, a
+specification of FIPS 203 in AnTT that is reviewed, not proved, against the standard. Read
+[the claims](docs/CLAIMS.md) before relying on it.
 
 ## At a glance
 
 The status words are those of the [claims table](docs/CLAIMS.md#what-is-proved-and-what-is-only-tested),
 which states each claim in full.
 
-- **Proved**: memory safety and no panics. All of `mlkem` is `#[total]` except `SampleNTT` and
-  its callers (the public functions among them), which never panic but whose termination is
-  not proved. Every run of the test driver's executable has no undefined behavior, for any
-  input.
-- **Proved**: the kernels of `mlkem/src/ntt.rt` (28 functions, and the 32-bit load helper)
-  compute the functions of the FIPS 203 twin, a specification of FIPS 203 in AnTT: modular
-  arithmetic, compression and encoding, binomial sampling, the NTT and its inverse,
-  multiplication, and the vector and matrix functions. SampleNTT, its 16-bit load helper and
-  the constructor of the temporaries have no functional contract. The d = 12 decoder reports
-  an error exactly when some 12-bit value is not below q; that this is FIPS 203's modulus
-  check is argued and checked over all 4,096 values, but not proved here.
+- **Proved**: memory safety, no panics, and termination. All of `mlkem` is `#[total]`;
+  SampleNTT's loop is bounded as the twin's is, by 2^64 steps, a bound never met in practice.
+  Every run of the test driver's executable has no undefined behavior, for any input.
+- **Proved**, against the FIPS 203 twin: `generate_*` is ML-KEM.KeyGen_internal;
+  `encapsulate_*` returns FIPS 203's encapsulation-key check (§7.2) and, when it passes, is
+  ML-KEM.Encaps_internal; `decapsulate_*` returns the import's key checks and, when they pass,
+  is ML-KEM.Decaps_internal, implicit rejection included. The decapsulation-key checks are
+  FIPS 203's hash check (§7.3) and, as in SymCrypt, the modulus check on the key's ŝ and t̂,
+  so they accept fewer keys than FIPS 203's. Below them, K-PKE's three algorithms, the key
+  formats, the hashing wrappers (G, H, J, PRF, XOF), SampleNTT, and the kernels of
+  `mlkem/src/ntt.rt` (modular arithmetic, compression and encoding, binomial sampling, the NTT
+  and its inverse, multiplication, and the vector and matrix functions) are proved against
+  the twin's functions, and the d = 12 decoder's error condition is FIPS 203's modulus check.
   [docs/PROOFS.md](docs/PROOFS.md) lists each contract.
 - **Proved**, by `refl`: the twin gives the published answers of NIST ACVP, C2SP CCTV and
   Wycheproof in 170 theorems, under AnTT's default step limit.
 - **Reviewed** line by line: the twin says what FIPS 203 says, given inputs of the right
   sizes, byte-valued randomness, and SampleNTT finishing within 2^64 steps (FIPS 203's loop
   has no bound; the twin's stops there) ([docs/SPEC-REVIEW.md](docs/SPEC-REVIEW.md)).
-- **Tested only**: key generation, encapsulation and decapsulation give FIPS 203's outputs,
-  and so do SampleNTT and the SHAKE wrappers that they use. These have no functional contract
-  yet (the kernels that they are built from do).
 - **Tests and interoperability**: NIST ACVP, Wycheproof, C2SP CCTV, Go's `crypto/mlkem`
   accumulated test, and OpenSSL 3.5 in both directions, all on the verified driver, and all
   pass ([counts](docs/CLAIMS.md#the-tests)).
@@ -103,7 +103,7 @@ compliance or validation.
 | `cli/` | The test driver: a proved program, whose verdict covers the executable that the tests run |
 | `tests/` | The vector and OpenSSL tests |
 | `testdata/` | NIST ACVP, Wycheproof and CCTV vectors, with their sources and hashes in `testdata/SOURCES.md` |
-| `tools/` | The KAT generator and its CCTV reader |
+| `tools/` | The KAT generator and its CCTV reader, and the planted-bug script |
 | `docs/` | The claims in full (`CLAIMS.md`), the review of the twin against FIPS 203 (`SPEC-REVIEW.md`), the functional contracts and how they are proved (`PROOFS.md`), the changes from SymCrypt's Rust (`PORTING.md`), and how to build and test (`REPRODUCING.md`) |
 
 ## Documentation

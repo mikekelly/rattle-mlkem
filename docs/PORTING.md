@@ -52,7 +52,11 @@ Here is what changed, and why.
 | `pub(super)` | `pub(crate)` | The module root is the crate root. |
 | `key_set_value(pb_src, format, flags, key)`, `key_get_value(key, pb_dst, format, flags)` | No `flags` | FIPS-module mechanics are not ported (below). |
 | `workflow.rs`: `alice_setup`, `bob_encapsulate`, `alice_decapsulate` return `Result`s of arrays for ML-KEM-768 | The same three functions, generic over `Params`, write into the caller's slices and return `bool`; the public API wraps them: `generate_768`, `encapsulate_768`, `decapsulate_768` and the same for 1024, on fixed arrays | The requested API: randomness from the caller, sizes in the types. `generate_*` returns nothing, and proves (from contracts on `key_set_value` and `key_get_value`) that the import and both exports succeed. |
-| SampleNTT and everything that calls it are total | `#[partial]` and `#[never_panics]` on `poly_element_sample_ntt_from_shake128`, `key_expand_public_matrix_from_public_seed`, `key_expand_from_private_seed`, `key_set_value`, the three workflow functions and the six API functions | SampleNTT's loop ends because SHAKE-128's output is not mostly above Q, which nothing here proves. These are still proved never to panic. Everything else in the crate is `#![total]`. |
+| SampleNTT's loop, `while i < 256`, has no counter | A `u128` count of the steps left, from 2^64, as a second condition of the loop, and after it a loop that writes zeros after the coefficients accepted (which runs only if the count ran out) | The twin's SampleNTT has this bound and this result ([SPEC-REVIEW.md](SPEC-REVIEW.md), departure 6), so the code's contract is the twin's SampleNTT on every input, and the function terminates: the whole crate is `#![total]`, the public functions included. The bound is never met in practice (2^65 candidates from SHAKE128 with fewer than 256 below q). It costs a 128-bit decrement and test per step. |
+| `key_expand_public_matrix_from_public_seed(key, temps)`, and the loops that sample a vector with the PRF and CBD, written out at each use in `key_expand_from_private_seed` and `encapsulate_internal` | `key_expand_public_matrix_from_public_seed(ρ, n_rows, a, state)` on the seed and the matrix's slice; `sample_vector_cbd` and `add_sampled_vector_cbd` (new) hold the vector loops | Each states one of the twin's functions (SampleMatrix, SampleVector, and SampleVector added to a vector), so the callers' proofs cite one contract. Same steps, same order. |
+| The hash calls written out (`set_alg`, `init`, `append`, `result` or `extract`) at each use, and `key_compute_encapsulation_key_hash` | `hash_g`, `hash_h`, `hash_j`, `prf` and `xof_absorb` in `hash.rt` (new); `key_compute_encapsulation_key_hash` is a call of `hash_h` | Each wrapper states FIPS 203's G, H, J, PRF or XOF absorb. The same calls on the state, in the same order. |
+| `encapsulate_internal` and `decapsulate` do K-PKE.Encrypt and K-PKE.Decrypt inline | `k_pke_encrypt` and `k_pke_decrypt` (new), called where the inline code was; `encapsulate_internal`'s buffer for G's 64 bytes is a `[u8; 64]`, and `k_pke_encrypt` has its own 193-byte CBD buffer, wiped at the end | Each states one of the twin's algorithms. The same kernel calls in the same order. |
+| `const_time_slice_copy_impl` asserts nothing about its length | `requires` a length below 2^31 | The copy's mask (`(i − copy_size) >> 31`, arithmetic) is right only for i and copy_size below 2^31. Its one caller copies 32 bytes. |
 | The `eta == 2` CBD loop asserts each coefficient is in [-2, 2] | The same `prove!`, preceded by a ghost `prove! { (bit_and coefficient 3 ≤ 2) × (coefficient / 4 ≤ 2) }` | A proof annotation, not code: each 2-bit field of the summed bits is at most 2 (`specs.digits_le2`, a loop invariant). |
 
 ### Contracts that go beyond SymCrypt's asserts
@@ -79,26 +83,26 @@ Each is what every caller passes, and each is proved at every call.
   functions that take `&mut Key` keep its parameters and `has_private_key`. These let `decapsulate` prove SymCrypt's `debug_assert!(sc_error ==
   Error::NoError)` after re-encapsulation, and `generate_*` prove its calls succeed.
 - `MlKemHashState`'s methods state which algorithm the state has, so that SymCrypt's asserts on
-  `get_alg()` become `requires`: SampleNTT requires SHAKE128, but `extract` requires only
-  SHAKE128 or SHAKE256, where SymCrypt asserts SHAKE256 at its five PRF calls (the callers do
-  set SHAKE256). And `valid_params` bounds the parameters rather than naming the two supported
-  sets, where SymCrypt checks ciphertext sizes against each set.
+  `get_alg()` become `requires`: SampleNTT requires SHAKE128, and `extract` requires SHAKE128
+  or SHAKE256. Where SymCrypt asserts SHAKE256 at its five PRF calls, the calls go through
+  `prf`, which sets SHAKE256 and ensures SHAKE256's output. `valid_params` bounds the
+  parameters and, with `params_match`, says that they are those of ML-KEM-768 or ML-KEM-1024
+  (k, η1, η2, d_u and d_v of the parameter set that `params` names), where SymCrypt checks
+  ciphertext sizes against each set.
 
 ### Functional contracts
 
-The arithmetic, compression and encoding, CBD sampling, NTT and multiplication kernels of `ntt.rt`
-also have functional contracts that cite the FIPS 203 twin (`fips203/specs/Fips203.antt`, as
-`fips`): `mod_reduce`, `mod_add`, `mod_sub` and `mont_mul` (`ensures residue`),
-`poly_element_compress_and_encode`, `poly_element_decode_and_decompress`,
-`poly_element_sample_cbd_from_bytes`, the NTT and INTT layers, `poly_element_ntt`,
-`poly_element_intt_and_mul_r`, `poly_element_mul_and_accumulate`, the accumulator's reduction,
-`poly_element_add_in_place`, `poly_element_sub_from_in_place`, `poly_element_mul_r`, and the vector
-and matrix functions built on them (all of `ntt.rt` but SampleNTT).
-`docs/PROOFS.md` lists them, what each means in FIPS 203's terms, how each is proved, and what is
-not yet proved. For these, `mlkem` depends on `//fips203` and on
-rattle-sha3's `//fips202` (specifications only, no code); `load_u32_le` ensures that it reads the
-four bytes at its offset, little-endian, and `wipe_slice_u16` that it keeps the slice's length. No
-code changed.
+The functions also have functional contracts that cite the FIPS 203 twin
+(`fips203/specs/Fips203.antt`, as `fips`): the kernels of `ntt.rt` (arithmetic, compression and
+encoding, SampleNTT, CBD sampling, the NTT, multiplication, and the vector and matrix functions),
+the hashing wrappers of `hash.rt`, K-PKE, ML-KEM's internal algorithms and the key formats in
+`lib.rt`, and the public functions in `workflow.rt`. `docs/PROOFS.md` lists them, what each means
+in FIPS 203's terms, how each is proved, and what is not proved. For these, `mlkem` depends on
+`//fips203` and on rattle-sha3's `//fips202` (specifications only, no code) and its sponge
+contracts; `load_u16_le` and `load_u32_le` state the bytes that they read, `wipe_slice_u16` that
+it keeps the slice's length, the constant-time compare that it is true exactly on equal slices
+and the copies what they copy. The code changes made for these proofs are the five rows of the table
+above from SampleNTT's counter to the copy's `requires`.
 
 ### How some asserts are proved
 

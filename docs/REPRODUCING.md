@@ -42,17 +42,36 @@ The first build also checks the proofs of Rattle's standard library and of rattl
 about 4 minutes with eight CPUs given to the build. Settings for one machine, such as
 `--jobs`, go in an untracked `user.bazelrc`. To regenerate the known-answer tests, run `python3 -I tools/antt_kats_203.py`.
 
+## Planted bugs
+
+```sh
+python3 -I tools/plant_bugs.py           # --list to list the plants; IDs to run some of them
+```
+
+plants each bug of the table in [PROOFS.md](PROOFS.md#checks-that-the-contracts-can-fail) that
+it names, one at a time, in this checkout, builds `//mlkem`, and restores the file; it exits 0
+when the build refused every plant. The files that it changes must be committed first.
+`PLANT_BAZEL` sets the command that runs Bazel (for example a wrapper that takes a lock), and
+`PLANT_LOGS` where the build logs go. About 20 seconds a plant once the unplanted build is
+cached.
+
 ## Recorded results
 
 At rattle-sha3 `74185faa48d67e42f3b32d1404e2fdb7fa183626` (the pin in `MODULE.bazel` from 21
 December 2026; before it, `4a6ba8d`, which predates rattle-sha3's proof of its sponge), with the
-compiler above: `bazel build //fips203 //fips203/kats //mlkem //cli:mlkemcli` exits 0, the driver
+compiler above, on 21 December 2026, at the commit that adds this paragraph:
+`bazel build //fips203 //fips203/kats //mlkem //cli:mlkemcli` exits 0, the driver
 `bazel-bin/cli/mlkemcli` has SHA-256
-`db95fb84681d9908cd00d0ff9df2f7d6d98830942c1d770b4b1e19249b860e37` (the same as at `4a6ba8d`:
-rattle-sha3's changes between the two are contracts and proofs, with no change to its code), and
-the tests give the counts in [CLAIMS.md](CLAIMS.md#the-tests): ACVP 80 and 80, Wycheproof 736 and
-742, CCTV 785 and 1,045, key-import policy 4 and 4, Go's accumulated test 2 (100 and 10,000
-tests), and OpenSSL 3.5.5 100 and 100 (25 key pairs, seed 1), for ML-KEM-768 and ML-KEM-1024.
+`f574b482b131647d23812735801154595531718e356ca6f59e31db6209aa7149`, and the tests give the
+counts in [CLAIMS.md](CLAIMS.md#the-tests): ACVP 80 and 80, Wycheproof 736 and 742, CCTV 785 and
+1,045, key-import policy 4 and 4, Go's accumulated test 2 (100 and 10,000 tests), and OpenSSL
+3.5.5 100 and 100 (25 key pairs, seed 1), for ML-KEM-768 and ML-KEM-1024.
+`python3 -I tools/plant_bugs.py` reports all 23 plants refused.
+
+The driver's hash has changed with the code: `db95fb84…` at `4a6ba8d` and at the move to
+`74185fa` (rattle-sha3's changes between the two are contracts and proofs, with no change to
+its code); `245223b6…` once SampleNTT counted its steps; `f574b482…` since K-PKE.Encrypt and
+Decrypt were split into functions and the hash calls into wrappers.
 
 ## What the build checks
 

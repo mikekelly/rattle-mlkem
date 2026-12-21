@@ -1,20 +1,74 @@
-# Functional proofs: the kernels against the FIPS 203 twin
+# Functional proofs: the port against the FIPS 203 twin
 
-`mlkem/` is proved safe (`docs/PORTING.md`): no panic, every index in bounds, no overflow. Every
-function except SampleNTT and its callers is also proved total; those are `#[partial]`, so their
-termination is not proved. On top of that, the arithmetic, encoding, binomial-sampling,
-transform, multiplication and linear-algebra kernels of `mlkem/src/ntt.rt` (28 functions, and the
-32-bit load helper, whose contract cites Rattle's `little_endian`) have functional contracts that
-cite the FIPS 203 twin, `fips203/specs/Fips203.antt` (imported in `ntt.rt` as `fips`), as rattle-sha3's
-`keccak_permute` cites the FIPS 202 twin. Each is proved for every input that its `requires` admits,
-and the build checks every proof. The proofs are in `mlkem/proofs/`; `specs.X` names are in
-`mlkem/specs/Lib.antt`.
+`mlkem/` is proved safe (`docs/PORTING.md`): no panic, every index in bounds, no overflow; and
+every function is proved total (`#[total]`), SampleNTT included, whose loop is bounded as the
+twin's is. On top of that, the functions have functional contracts that cite the FIPS 203 twin,
+`fips203/specs/Fips203.antt` (imported as `fips`), as rattle-sha3's `keccak_permute` cites the
+FIPS 202 twin: the kernels of `mlkem/src/ntt.rt` (29 functions, and the 16- and 32-bit load
+helpers), the hashing wrappers of `hash.rt`, K-PKE and ML-KEM's internal algorithms and the key
+formats in `lib.rt`, and the public functions in `workflow.rt`. Each is proved for every input
+that its `requires` admits, and the build checks every proof. The proofs are in `mlkem/proofs/`;
+`specs.X` names are in `mlkem/specs/Lib.antt` (and `Hash.antt` and `Sample.antt`, which it
+re-exports).
+
+- [The public functions](#the-public-functions)
+- [The kernels](#the-kernels): arithmetic, encoding, sampling, the NTT, multiplication,
+  vectors
+- [Hashing](#hashing-41) and [SampleNTT](#samplentt-algorithm-7-422)
+- [K-PKE and ML-KEM's internal algorithms](#k-pke-and-ml-kems-internal-algorithms-algorithms-13-to-18)
+  and [the key formats and checks](#the-key-formats-and-checks-72-and-73)
+- [The modulus check](#the-modulus-check)
+- [Checks that the contracts can fail](#checks-that-the-contracts-can-fail), and
+  [what is not proved](#not-yet-proved)
+
+## The public functions
+
+```
+pub fn generate_768(seed: &[u8; 64], ek: &mut [u8; 1184], dk: &mut [u8; 2400])
+    ensures { (ek.new, dk.new) ≡ fips.KeyGen_internal fips.ML_KEM_768 (take 32 seed.now) (drop 32 seed.now) }
+pub fn encapsulate_768(ek: &[u8; 1184], m: &[u8; 32], ct: &mut [u8; 1088], secret: &mut [u8; 32]) -> bool
+    ensures checked { result ≡ fips.Encaps_KeyCheck fips.ML_KEM_768 ek.now }
+    ensures encapsulated { result ≡ true → (secret.new, ct.new) ≡ fips.Encaps_internal fips.ML_KEM_768 ek.now m.now }
+pub fn decapsulate_768(dk: &[u8; 2400], ct: &[u8; 1088], secret: &mut [u8; 32]) -> bool
+    ensures checked { result ≡ specs.dk_accepted fips.ML_KEM_768 dk.now }
+    ensures decapsulated { result ≡ true → secret.new ≡ fips.Decaps_internal fips.ML_KEM_768 dk.now ct.now }
+```
+
+and the same for `generate_1024`, `encapsulate_1024` and `decapsulate_1024`, with
+`fips.ML_KEM_1024` and ek 1568, dk 3168 and ct 1568 bytes. In FIPS 203's terms: key generation
+is ML-KEM.KeyGen_internal(d, z) (Algorithm 16) for seed = d ‖ z; encapsulation returns the
+encapsulation-key check of §7.2 (the modulus check on ek) and, when it passes,
+(K, c) = ML-KEM.Encaps_internal(ek, m) (Algorithm 17); decapsulation returns `specs.dk_accepted`
+and, when it holds, K = ML-KEM.Decaps_internal(dk, c) (Algorithm 18), so implicit rejection's
+K̄ = J(z ‖ c) for a ciphertext that does not re-encrypt. `specs.dk_accepted P dk` is
+
+```
+modulus_check P (slice dk 0 (384 * k P))
+  && (Encaps_KeyCheck P (slice dk (384 * k P) (384 * k P + 32)) && Decaps_KeyCheck P dk)
+```
+
+the modulus check on ŝ (dk's first 384k bytes), the modulus check on the embedded ek's t̂, and
+§7.3's hash check (H of the embedded ek equals the stored hash). FIPS 203's decapsulation-key
+check is the last alone, so this accepts fewer keys than FIPS 203 does: it refuses, as SymCrypt
+does, a dk that passes the hash check but holds a 12-bit value of ŝ or t̂ that is not below q.
+The sizes that §7.3 checks are fixed by the array types.
+
+The workflow functions that these call (`alice_setup`, `bob_encapsulate`,
+`alice_decapsulate`) state the same for either parameter set (`specs.fips_set params`), given
+buffers of the right sizes. Proof: `alice_setup`'s in `proofs/Api.antt` (the key generated from
+the seed, exported in the two formats, is the twin's (ek, dk): `exported`); the others by the
+default tactic, from the contracts below.
+
+These are theorems about the twin. That the twin is FIPS 203 is the reviewed claim of
+[SPEC-REVIEW.md](SPEC-REVIEW.md); in particular the twin's SampleNTT stops after 2^64 steps
+(departure 6), and the code does the same, so the theorems hold on every input and are FIPS
+203's outputs whenever every SampleNTT finishes within 2^64 steps.
 
 The twin represents an element of ℤ_q as a natural number, read mod q, and a polynomial as a list of
 256 of them. A `PolyElement`'s coefficients `c` are that list, and its invariant keeps each below q,
 so the contracts compare the code's lists with the twin's directly.
 
-## What is proved
+## The kernels
 
 ### Modular arithmetic
 
@@ -237,15 +291,196 @@ r·n + c and nowhere else (`idx-inj`), so each swap moves exactly the pair it na
 `wipe_slice_u16` that it keeps the slice's length.
 
 
-### What the modulus-check contract states
+## Hashing (§4.1)
+
+`MlKemHashState` (`hash.rt`) wraps rattle-sha3's `KeccakState`, which is proved at the pinned
+commit against the FIPS 202 twin. Its methods state what the state holds in rattle-sha3's
+terms (`mlkem/specs/Hash.antt`): `specs.absorbed_by h m` (the sponge has the rate and padding
+byte of h's algorithm and has absorbed m), `specs.holds_by h m j` (and has given the first j
+bytes of its output) and `specs.stream a m n` (the first n bytes of algorithm a's output on m):
+
+```
+fn init(&mut self)       ensures absorbed { specs.absorbed_by self.new [] }
+fn append(&mut self, data: &[u8])
+    ensures absorbs { (m : List ℕ) → specs.absorbed_by self.old m → specs.absorbed_by self.new (m ++ data.now) }
+fn result(&mut self, output: &mut [u8])
+    ensures digest { (m : List ℕ) → specs.absorbed_by self.old m → output.new ≡ specs.stream self.old.alg m (length output.old) }
+fn extract(&mut self, output: &mut [u8], wipe: bool)
+    ensures output { (m : List ℕ) (j : ℕ) → specs.holds_by self.old m j
+        → output.new ≡ drop j (specs.stream self.old.alg m (j + length output.old)) }
+    ensures squeezed { (m : List ℕ) (j : ℕ) → specs.holds_by self.old m j → wipe ≡ false
+        → specs.holds_by self.new m (j + length output.old) }
+```
+
+The functions after the impl gather the steps that SymCrypt's `mlkem.rs` writes out at each use,
+and state them as FIPS 203's functions (rattle-sha3's `output-sha3_256`, `output-sha3_512` and
+`output-shake256` turn the stream into the FIPS 202 twin's SHA3-256, SHA3-512 and SHAKE256):
+
+```
+pub(crate) fn hash_g(st, a: &[u8], b: &[u8], out: &mut [u8])   // out of 64 bytes
+    ensures { out.new ≡ fips202.sha3_512 (a.now ++ b.now) }           // G(a ‖ b), both halves
+pub(crate) fn hash_h(st, a: &[u8], b: &[u8], out: &mut [u8])   // out of 32 bytes
+    ensures { out.new ≡ fips.H (a.now ++ b.now) }
+pub(crate) fn hash_j(st, a: &[u8], b: &[u8], out: &mut [u8])   // out of 32 bytes
+    ensures { out.new ≡ fips.J (a.now ++ b.now) }
+pub(crate) fn prf(st, s: &[u8], n: u8, out: &mut [u8])
+    ensures { out.new ≡ fips202.shake256 (s.now ++ [ n ]) (length out.old) }   // PRF_η(s, n), 64η = |out|
+pub(crate) fn xof_absorb(st, rho: &[u8], j: u8, i: u8)
+    ensures { st.new.alg ≡ types.hash-MlKemHashAlg.Shake128 }
+    ensures absorbed { specs.absorbed_by st.new (rho.now ++ [ j, i ]) }        // XOF.Absorb(ρ ‖ j ‖ i)
+```
+
+Proofs in `proofs/Hash.antt`.
+
+## SampleNTT (Algorithm 7, §4.2.2)
+
+```
+pub(crate) fn poly_element_sample_ntt_from_shake128(p_state, pe_dst)
+    requires { p_state.old.alg ≡ types.hash-MlKemHashAlg.Shake128 }
+    ensures sampled { (B : List ℕ) → specs.absorbed_by p_state.old B → pe_dst.new.c ≡ fips.SampleNTT B }
+fn load_u16_le(pb_src, offset) -> u16
+    ensures { result ≡ get_or pb_src.now offset 0 + 256 * get_or pb_src.now (offset + 1) 0 }
+```
+
+For every message B that the SHAKE128 state has absorbed, the polynomial is the twin's
+SampleNTT(B). FIPS 203's loop has no bound; the twin's stops after `SampleNTT_fuel` = 2^64 steps
+and returns the coefficients accepted so far followed by zeros
+([SPEC-REVIEW.md](SPEC-REVIEW.md), departure 6). The code now does the same: a `u128` count of
+the steps left (`steps_left`), and a second loop that writes zeros after the coefficients
+accepted, which runs only if the count ran out. So the function terminates, and it, and its
+callers, are `#[total]`. The bound is never met in practice: 2^64 steps read 2^65 candidates.
+
+How it is proved: the twin's XOF reads the bytes of SHAKE128(B) in order (`proofs/Xof.antt`,
+`SampleNTT-stream`, from rattle-sha3's `output-at` and `absorbed-eq`), so the twin's SampleNTT
+is `specs.sample_loop` (`specs/Sample.antt`) on that byte stream. The loop's invariant
+(`proofs/Sample.antt`) says that the 24-byte buffer holds the stream's next bytes, that the
+coefficients below i are the twin's accepted ones (`specs.accepted`), and that the rest of the
+twin's loop, from the current step with `steps_left` of its fuel, gives the result; each step of
+the code is one step of `sample_loop` (`step-accepted`). `InternalComputationTemporaries::new`
+states that every vector, polynomial and the accumulator are zero, and that no hash algorithm is
+chosen yet.
+
+## K-PKE and ML-KEM's internal algorithms (Algorithms 13 to 18)
+
+What a key holds is stated by three predicates (`mlkem/specs/Lib.antt`), with k =
+`key.params.n_rows` and the key's parameter set `specs.set_of key`:
+
+- `specs.ek_ready key ek`: the key can encapsulate to ek as K-PKE.Encrypt reads ek. Its t̂ is
+  ByteDecode₁₂ of ek's first 384k bytes, its `a_transpose` is Âᵀ for Â = SampleMatrix(ρ), ρ
+  the 32 bytes after them, and its `encaps_key_hash` is H(ek).
+- `specs.dk_ready key dk`: the key can decapsulate as dk does in ML-KEM.Decaps_internal. It is
+  `ek_ready` for dk's ek (bytes 384k to 768k + 32), its ŝ is ByteDecode₁₂ of dkPKE (the first
+  384k bytes), and its hash and z are dk's h and z.
+- `specs.generated key d z`: the key holds what K-PKE.KeyGen(d) gives. Its encoded t̂ and ρ are
+  ekPKE, ByteEncode₁₂ of its ŝ is dkPKE, its hash is H(ekPKE), and its z is z.
+
+```
+fn key_expand_public_matrix_from_public_seed(public_seed, n_rows, a, p_shake_state_work)
+    ensures { specs.matrix n_rows a.new ≡ fips.SampleMatrix n_rows public_seed.now }
+fn sample_vector_cbd(s, n0, eta, cbd_sample_buffer, pv, p_state)
+    ensures { specs.polys pv.new ≡ (fips.SampleVector (length pv.old) eta s.now n0).0 }
+fn add_sampled_vector_cbd(s, n0, eta, cbd_sample_buffer, pe_tmp, pv, p_state)
+    ensures { specs.polys pv.new ≡ fips.vec_add (length pv.old) (specs.polys pv.old) (fips.SampleVector (length pv.old) eta s.now n0).0 }
+fn key_expand_from_private_seed(pk_mlkem_key, p_comp_temps)
+    ensures generated { specs.generated pk_mlkem_key.new pk_mlkem_key.old.private_seed pk_mlkem_key.old.private_random }
+fn k_pke_encrypt(pk_mlkem_key, pb_random, r_outer, pb_ciphertext, p_comp_temps)
+    ensures encrypted { (ek : List ℕ) → specs.ek_ready pk_mlkem_key.now ek
+        → pb_ciphertext.new ≡ fips.K_PKE_Encrypt (specs.set_of pk_mlkem_key.now) ek pb_random.now r_outer.now }
+fn encapsulate_internal(pk_mlkem_key, pb_agreed_secret, pb_ciphertext, pb_random, p_comp_temps) -> Error
+    ensures encapsulated { (ek : List ℕ) → specs.ek_ready pk_mlkem_key.now ek
+        → (length pb_agreed_secret.old ≡ 32) → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → (pb_agreed_secret.new, pb_ciphertext.new) ≡ fips.Encaps_internal (specs.set_of pk_mlkem_key.now) ek pb_random.now }
+fn k_pke_decrypt(pk_mlkem_key, pb_read_ciphertext, pb_decrypted_random, p_comp_temps)
+    ensures decrypted { (dk_pke : List ℕ)
+        → specs.polys (take pk_mlkem_key.now.params.n_rows pk_mlkem_key.now.s) ≡ fips.vec_ByteDecode pk_mlkem_key.now.params.n_rows 12 dk_pke
+        → pb_decrypted_random.new ≡ fips.K_PKE_Decrypt (specs.set_of pk_mlkem_key.now) dk_pke pb_read_ciphertext.now }
+pub(crate) fn decapsulate(pk_mlkem_key, pb_ciphertext, pb_agreed_secret) -> Error
+    ensures decapsulated { (dk : List ℕ) → specs.dk_ready pk_mlkem_key.now dk
+        → (length pb_ciphertext.now ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → (length pb_agreed_secret.old ≡ 32) → (pk_mlkem_key.now.has_private_key ≡ true)
+        → pb_agreed_secret.new ≡ fips.Decaps_internal (specs.set_of pk_mlkem_key.now) dk pb_ciphertext.now }
+```
+
+`encapsulate_ex` has `encapsulate_internal`'s contract. `encapsulate_internal` and `decapsulate`
+also keep their earlier clauses (they return `NoError` given buffers of the right sizes).
+`const_time_slices_equal` now ensures `(result ≡ true) ↔ (a.now ≡ b.now)`, and the
+constant-time copies `b.new ≡ take copy_size a.now ++ drop copy_size b.old`.
+
+How they are proved (`proofs/Kpke.antt`, `Algebra.antt`, `Kem.antt`):
+
+- **Sampling.** The twin's SampleVector is, in closed form, the k polynomials
+  SamplePolyCBD_η(PRF_η(s, N + j)) (`SampleVector-closed`, `specs.cbd_vec`); each step of
+  `sample_vector_cbd` is `prf` and the CBD kernel (`prf-cbd`). The matrix loops' invariant
+  (`specs.matrix_done`) says which entries are SampleNTT(ρ ‖ j ‖ i) so far.
+- **The Montgomery factors cancel.** The kernels compute NTT⁻¹ times R and the matrix and dot
+  products times R⁻¹, and the code multiplies by R (`vector_mul_r`) where SymCrypt does; the
+  twin has none of these. `NTTInv-unscale` (NTT⁻¹(f · R⁻¹) · R = NTT⁻¹(f), since NTT⁻¹ is
+  linear) and `MulVectorNTT-unscale` (Â ∘ (v̂ · R), times R⁻¹, is Â ∘ v̂) remove them, through
+  `MultiplyNTTs-scale` and the inverse transform's `NTTInv_len-scale`.
+- **Each algorithm, step by step** (`keygen-eq`, `encrypt-eq`, `decrypt-eq`, `decaps-eq`): the
+  code's sequence of kernel contracts, with the sizes k·d_u·32 and d_v·32 of the ciphertext's
+  parts (`cbu-eq`), is the twin's definition unfolded.
+- **Implicit rejection.** The comparison is true exactly when c′ = c, and the copy size
+  `(successful as u32).wrapping_sub(1) & 32` is 0 when it is true and 32 when it is false
+  (`mask-copy`), so the secret is K′ or K̄ = J(z ‖ c), as the twin's `Decaps_internal` selects.
+
+## The key formats and checks (§7.2 and §7.3)
+
+```
+pub(crate) fn key_set_value(pb_src, format, pk_mlkem_key) -> Error
+    ensures frame { pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params }
+    ensures seed {
+        (format ≡ types.key-Format.PrivateSeed) → (length pb_src.now ≡ 64)
+        → (result ≡ types.common-Error.NoError) × (pk_mlkem_key.new.has_private_key ≡ true)
+        × specs.generated pk_mlkem_key.new (take 32 pb_src.now) (drop 32 pb_src.now)
+    }
+    ensures encapsulation_key {
+        (format ≡ types.key-Format.EncapsulationKey) → (length pb_src.now ≡ 384 * pk_mlkem_key.old.params.n_rows + 32)
+        → ((result ≡ types.common-Error.NoError) ↔ (fips.Encaps_KeyCheck (specs.set_of pk_mlkem_key.old) pb_src.now ≡ true))
+        × (result ≡ types.common-Error.NoError → specs.ek_ready pk_mlkem_key.new pb_src.now)
+    }
+    ensures decapsulation_key {
+        (format ≡ types.key-Format.DecapsulationKey) → (length pb_src.now ≡ 2 * (384 * pk_mlkem_key.old.params.n_rows) + 3 * 32)
+        → ((result ≡ types.common-Error.NoError) ↔ (specs.dk_accepted (specs.set_of pk_mlkem_key.old) pb_src.now ≡ true))
+        × (result ≡ types.common-Error.NoError
+            → specs.dk_ready pk_mlkem_key.new pb_src.now × (pk_mlkem_key.new.has_private_key ≡ true))
+    }
+pub(crate) fn key_get_value(pk_mlkem_key, pb_dst, format) -> Error
+    ensures encapsulation_key {   // given the format and 384k + 32 bytes
+        (result ≡ types.common-Error.NoError)
+        × (pb_dst.new ≡ take (384 * k) pk_mlkem_key.now.encoded_t ++ pk_mlkem_key.now.public_seed) }
+    ensures decapsulation_key {   // given the format, 768k + 96 bytes and has_private_key
+        (result ≡ types.common-Error.NoError)
+        × (pb_dst.new ≡ fips.vec_ByteEncode 12 (specs.polys (take k pk_mlkem_key.now.s))
+              ++ (take (384 * k) pk_mlkem_key.now.encoded_t
+              ++ (pk_mlkem_key.now.public_seed ++ (pk_mlkem_key.now.encaps_key_hash ++ pk_mlkem_key.now.private_random)))) }
+```
+
+A 64-byte seed d ‖ z gives the key that K-PKE.KeyGen(d) generates, with z; an encapsulation key
+is accepted exactly when it passes §7.2's modulus check, and the key then holds it; a
+decapsulation key exactly when `specs.dk_accepted` holds (the modulus check on ŝ, then on t̂,
+then the hash check, in SymCrypt's order), and the key then holds it. Export writes the twin's
+ek = ByteEncode₁₂(t̂) ‖ ρ and dk = ByteEncode₁₂(ŝ) ‖ ek ‖ H(ek) ‖ z. Proofs in
+`proofs/Formats.antt`: the import's early returns are the checks that fail (`mc-iff` for each
+modulus check, `dkc-eq` for the hash check), and on success the key's fields are the slices of
+the input that `ek_ready` and `dk_ready` name.
+
+## The modulus check
 
 The d = 12 decoders' `checked` clauses say that decoding succeeds exactly when every 12-bit value
 read from the input is below q. FIPS 203 §7.2 states the modulus check as
-ByteEncode₁₂(ByteDecode₁₂(B)) = B, which is how the twin's `Encaps_KeyCheck` is written. The two
-agree on inputs of the right length: ByteDecode₁₂ reduces each 12-bit value mod q, so re-encoding
-gives the same 12 bits back exactly when the value was already below q; the scalar fact was
-checked for all 4,096 12-bit values. No theorem here connects the two formulations, so what is
-proved is the first one.
+ByteEncode₁₂(ByteDecode₁₂(B)) = B, which is how the twin's `Encaps_KeyCheck` is written.
+`proofs/ModCheck.antt` proves that the two agree, for every k and every B of 384·k bytes:
+
+```
+pub modulus-check : (n : ℕ) (B : List ℕ) → length B ≡ 384 * n → bytes B
+  → (bytes_eq (vec_ByteEncode 12 (vec_ByteDecode n 12 B)) B ≡ true)
+    ↔ ((i : ℕ) → i < n → (t : ℕ) → t < 256 → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329)
+```
+
+ByteDecode₁₂ reduces each 12-bit value v mod q, and ByteEncode₁₂ writes the 12 bits of v mod q,
+which are v's bits exactly when v < q; BitsToBytes and BytesToBits undo each other on whole
+bytes. Key import uses it to state its checks as the twin's.
 
 ## Checks that the contracts can fail
 
@@ -288,12 +523,49 @@ reported in a proof file, that proof's step no longer fits the changed code. The
 | `matrix_transpose` swaps an entry with itself | `matrix_transpose` | `Matrix.antt` |
 | `matrix_transpose`'s contract stated with no transpose | `matrix_transpose` | the default tactic: goal false |
 
+### The rerunnable plants (`tools/plant_bugs.py`)
+
+For the contracts of the hashing wrappers, SampleNTT, K-PKE, ML-KEM, the key formats and the public
+functions, `python3 -I tools/plant_bugs.py` plants each of these in turn, builds `//mlkem`, and
+restores the file ([REPRODUCING.md](REPRODUCING.md#planted-bugs)); it reported all 23 refused.
+Declarations in `proofs/` are named as the build names them. Two plants (marked †) are refused
+where a proof names a fact of the code by its label, which the change renames; each has a
+companion that keeps the code's shape and is refused at a false goal.
+
+| Plant | Change | Contract it breaks | Refused at |
+|---|---|---|---|
+| `hash-g-order` | `hash_g` absorbs b, then a | `hash_g` | `Hash.antt`, `hash-hash_g-returns` |
+| `hash-j-shake128` | `hash_j` runs SHAKE128 | `hash_j` | `Hash.antt`, `hash-hash_j-returns` |
+| `prf-index` | `prf` absorbs s ‖ n ‖ 0 | `prf` | `Hash.antt`, `hash-prf-returns` |
+| `xof-coordinates` | `xof_absorb` absorbs ρ ‖ i ‖ j (Â transposed) | `xof_absorb` | the default tactic: goal false |
+| `samplentt-d2` | d₂ read with `>> 3` | `sampled` | `Sample.antt`, the loop's invariant (`omega` gives a counterexample) |
+| `samplentt-no-count` | `steps_left -= 0`: the count never falls | termination (`#[total]`) | the default tactic: the loop's measure does not decrease (`sample-smaller`); and `Sample.antt` |
+| `keygen-g-draft` | G(d), FIPS 203 ipd's, for G(d ‖ k) | `generated` | `Kem.antt`, `key_expand_from_private_seed-returns-clause-generated` |
+| `keygen-e-offset` | e sampled from PRF(σ, 0), …, as s is | `generated` | the same |
+| `encrypt-e2-index` | e₂ from PRF(r, 2k + 1) | `encrypted` | `Kem.antt`, `k_pke_encrypt-returns-clause-encrypted` |
+| `decrypt-add` † | w = v + NTT⁻¹(ŝᵀ ∘ NTT(u)) | `decrypted` | `Kem.antt`, `k_pke_decrypt-returns-clause-decrypted` |
+| `decrypt-t-for-s` | t̂ in place of ŝ | `decrypted` | the same |
+| `encaps-k-half` | K from G's second half (K = r) | `encapsulated` | `Kem.antt`, `encapsulate_internal-returns-clause-encapsulated` |
+| `compare-inverted` | the constant-time compare returns `diff != 0` | `const_time_slices_equal_impl` | `Common.antt`, `common-const_time_slices_equal_impl-returns` |
+| `decaps-compare-inverted` † | `!` on the re-encryption comparison where decapsulation uses it | `decapsulated` | `Kem.antt`, `decapsulate-returns-clause-decapsulated` |
+| `decaps-select-swapped` | the copy size from `(!successful) as u32`: K̄ when c′ = c, K′ otherwise | `decapsulated` | the same (`mask-copy` no longer applies) |
+| `decaps-j-order` | K̄ = J(c ‖ z) | `decapsulated` | the same |
+| `ek-import-no-modcheck` | an encapsulation key whose t fails the modulus check returns `NoError` | `encapsulation_key` of `key_set_value` | `Formats.antt`, `key_set_value-returns-then-not-eq-3-clause-encapsulation_key` |
+| `ek-import-hash-order` | the imported key's hash is H(ρ ‖ t) | `encapsulation_key` (`ek_ready`) | `Formats.antt`, `key_set_value-returns-clause-encapsulation_key` |
+| `dk-import-s-modcheck` | a decapsulation key whose ŝ fails the modulus check returns `NoError` | `decapsulation_key` of `key_set_value` | `Formats.antt`, `key_set_value-returns-then-not-eq-clause-decapsulation_key` |
+| `dk-import-no-hashcheck` | the hash check skipped (`if false && …`) | `decapsulation_key` | `Formats.antt`, `key_set_value-returns-clause-decapsulation_key` (and the early return's answer) |
+| `dk-export-order` | z written where H(ek) goes | `decapsulation_key` of `key_get_value` | `Formats.antt`, `key_get_value-returns-clause-decapsulation_key` |
+| `api-keygen-set` | `generate_768` stated with ML-KEM-1024 | `generate_768` | the default tactic: goal false |
+| `api-dk-check-fips` | `decapsulate_768`'s `checked` stated with FIPS 203's hash check alone | `decapsulate_768` | the default tactic: goal false |
+
 ## Not yet proved
 
-- SampleNTT (`poly_element_sample_ntt_from_shake128`), which is `#[partial]`, and the hashing calls
-  (`hash.rt`).
-- Everything above these kernels (`lib.rt`): key generation, encapsulation and decapsulation against
-  the twin's K-PKE and ML-KEM algorithms. The kernels' contracts are stated so that such a proof can
-  compose them: the NTT is exact, the Montgomery factors are explicit (NTT⁻¹ and `mul_r` multiply
-  by R, the products and the accumulator's reduction by R⁻¹), and the vector and matrix functions
-  are stated on the twin's PolyVector and PolyMatrix.
+- That the twin is FIPS 203: reviewed line by line ([SPEC-REVIEW.md](SPEC-REVIEW.md)), and
+  checked against the known answers, not proved. The public theorems are FIPS 203's outputs
+  given that review, and given SampleNTT finishing within 2^64 steps.
+- The `prove!`s in the bodies (SymCrypt's `debug_assert!`s, and the success of the inner calls
+  of `generate_*` and `decapsulate`) are checked, but by Rattle's threat model they are no part
+  of a theorem.
+- Out of scope here: ML-KEM-512, the randomised wrappers (FIPS 203's ML-KEM.KeyGen and
+  ML-KEM.Encaps, which draw from an RBG; the API takes the caller's randomness), constant time,
+  and the erasure of intermediate values.

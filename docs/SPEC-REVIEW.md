@@ -196,7 +196,10 @@ values, and Appendix B, are not formalized, in Lean or here.
    so running out of steps needs 2⁶⁵ candidates with fewer than 256 accepted: this never happens
    for SHAKE128 output in practice, and the bound is never reached in any answer here (the most
    that one needs is 4 blocks, at most 224 steps). Unused steps cost nothing, since AnTT computes
-   an argument only when it is read.
+   an argument only when it is read. The port's SampleNTT counts the same 2⁶⁴ steps and writes
+   the same zeros (`mlkem/src/ntt.rt`; SymCrypt's loop has no counter), so its contract is the
+   twin's SampleNTT on every input and it terminates; it and FIPS 203 agree whenever the loop
+   ends within the bound. This note records the code's choice; the twin is unchanged.
 7. **Compress and Decompress compute ⌈·⌋ on naturals.** Lean computes ⌈(2^d / q) · x⌋ in ℚ and
    casts the integer into `ZMod (m d)` (or `ZMod q`). The twin computes (2 · 2^d · x + q) / (2q)
    and reduces it mod m(d) (and (2 · q · y + 2^d) / 2^(d + 1), reduced mod q): Lean's
