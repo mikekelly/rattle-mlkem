@@ -1,0 +1,276 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Algebra ⦃this_target : ThisTarget⦄ where
+
+-- The Montgomery factors that the kernels' contracts leave explicit cancel: NTT⁻¹ commutes with
+-- scaling by R⁻¹ = 169 (`NTTInv-scale`), so the code's NTT⁻¹(f · R⁻¹) · R is the twin's NTT⁻¹(f)
+-- (`NTTInv-unscale`); MultiplyNTTs is linear in its second argument mod q, so (Â ∘ (v̂ · R)) · R⁻¹
+-- is Â ∘ v̂ (`MulVectorNTT-unscale`); and adding the zero vector, or adding in either order,
+-- changes nothing.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use
+    ext_get_or, get_or, get_or-eq_default, get_or-map, get_or-map_of_lt, get_or-replicate, length-map, length-replicate, map-set, replicate, set
+from native.Nat use add-mod, add-mul, mod-mod, mod-mul-mod, mul-mod-mod, mul_assoc, mul_comm
+from std.List use map, map-map
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from Rattle.fips202.specs.Fips202 use of_fn
+from Rattle.fips203.specs.Fips203 use
+    MulVectorNTT, MultiplyNTTs, NTTInv, NTTInv_j, NTTInv_len, NTTInv_start, add_q, innerProductNTT, innerProductNTT_i,
+    mul_q, poly_add, poly_scalar_mul, poly_zero, sub_q, vec_add, vec_at, vec_zero, zip_with, ζ_pow, bitRev
+from Rattle.mlkem.specs use gamma_at, inner_prefix
+from Rattle.mlkem.crate.proofs.NttSpec use map-ext
+from Rattle.mlkem.crate.proofs.Matrix use MulVectorNTT-length, MulVectorNTT-row, of_fn-at, of_fn-length
+from Rattle.mlkem.crate.proofs.Multiply use MultiplyNTTs-at, zip_with-at, zip_with-length
+from Rattle.mlkem.crate.proofs.Vectors use MultiplyNTTs-length, inner-length, prefix-at
+from Rattle.mlkem.crate.proofs.VectorCodec use map-ext2, of_fn-ext
+
+-- ── Mapping a function that keeps 0 ────────────────────────────────────────────────────
+
+pub get_or-map0 : (g : ℕ → ℕ) (l : List ℕ) (k : ℕ) → g 0 ≡ 0 → get_or (map g l) k 0 ≡ g (get_or l k 0)
+get_or-map0 g l k g0 =
+  let cases : (k < length l) ⊎ (length l ≤ k) = omega in
+  elim cases [
+    inl lt ↦ get_or-map_of_lt l 0 0 k g lt
+  | inr ge ↦
+      get_or-eq_default (map g l) 0 (omega (ge, length-map l g))
+        ∙ sym g0 ∙ ap g (sym (get_or-eq_default l 0 ge))
+  ]
+
+-- ── NTT⁻¹ and scaling by R⁻¹ ───────────────────────────────────────────────────────────
+
+abbrev g169 : ℕ → ℕ
+g169 v = mul_q v 169
+
+add-g : (a c : ℕ) → add_q (g169 a) (g169 c) ≡ g169 (add_q a c)
+add-g a c = omega
+
+sub-g : (a c : ℕ) → sub_q (g169 a) (g169 c) ≡ g169 (sub_q a c)
+sub-g a c = omega
+
+mul-g : (z y : ℕ) → mul_q z (g169 y) ≡ g169 (mul_q z y)
+mul-g z y =
+  mul-mod-mod z (y * 169) 3329
+    ∙ ap (λ x. x % 3329) (sym (mul_assoc z y 169))
+    ∙ sym (mod-mul-mod (z * y) 169 3329)
+
+pub NTTInv_j-scale : (n zeta len j : ℕ) (f : List ℕ)
+  → NTTInv_j n zeta len j (map g169 f) ≡ map g169 (NTTInv_j n zeta len j f)
+NTTInv_j-scale zero zeta len j f = refl
+NTTInv_j-scale (suc n) zeta len j f =
+  let g0 : g169 0 ≡ 0 = omega in
+  let t = get_or f j 0 in
+  let u = get_or f (j + len) 0 in
+  let f1 = set f j (add_q t u) in
+  let w = get_or f1 (j + len) 0 in
+  let f2 = set f1 (j + len) (mul_q zeta (sub_q w t)) in
+  let F = map g169 f in
+  let et : get_or F j 0 ≡ g169 t = get_or-map0 g169 f j g0 in
+  let eu : get_or F (j + len) 0 ≡ g169 u = get_or-map0 g169 f (j + len) g0 in
+  let F1 = set F j (add_q (get_or F j 0) (get_or F (j + len) 0)) in
+  let e1 : F1 ≡ map g169 f1 =
+    ap₂ (λ a c. set F j (add_q a c)) et eu ∙ ap (set F j) (add-g t u) ∙ sym (map-set g169 f j (add_q t u)) in
+  let ew : get_or F1 (j + len) 0 ≡ g169 w = ap (λ l. get_or l (j + len) 0) e1 ∙ get_or-map0 g169 f1 (j + len) g0 in
+  let F2 = set F1 (j + len) (mul_q zeta (sub_q (get_or F1 (j + len) 0) (get_or F j 0))) in
+  let e2 : F2 ≡ map g169 f2 =
+    ap₂ (λ l x. set l (j + len) x) e1
+      (ap₂ (λ a c. mul_q zeta (sub_q a c)) ew et ∙ ap (mul_q zeta) (sub-g w t) ∙ mul-g zeta (sub_q w t))
+      ∙ sym (map-set g169 f1 (j + len) (mul_q zeta (sub_q w t))) in
+  ap (NTTInv_j n zeta len (suc j)) e2 ∙ NTTInv_j-scale n zeta len (suc j) f2
+
+pub NTTInv_start-scale : (n len start i : ℕ) (f : List ℕ)
+  → NTTInv_start n len start i (map g169 f)
+    ≡ ((NTTInv_start n len start i f).0, map g169 (NTTInv_start n len start i f).1)
+NTTInv_start-scale zero len start i f = refl
+NTTInv_start-scale (suc n) len start i f =
+  let zeta = ζ_pow (bitRev 7 i) in
+  let r = λ (h : List ℕ). NTTInv_start n len (start + 2 * len) (i - 1) (NTTInv_j len zeta len start h) in
+  let e : r (map g169 f) ≡ ((r f).0, map g169 (r f).1) =
+    ap (NTTInv_start n len (start + 2 * len) (i - 1)) (NTTInv_j-scale len zeta len start f)
+      ∙ NTTInv_start-scale n len (start + 2 * len) (i - 1) (NTTInv_j len zeta len start f) in
+  elim (ltb start 256) as (λ b. cond b (r (map g169 f)) (i, map g169 f) ≡ ((cond b (r f) (i, f)).0, map g169 (cond b (r f) (i, f)).1))
+    [ true ↦ e | false ↦ refl ]
+
+pub NTTInv_len-scale : (n len i : ℕ) (f : List ℕ) → NTTInv_len n len i (map g169 f) ≡ map g169 (NTTInv_len n len i f)
+NTTInv_len-scale zero len i f = refl
+NTTInv_len-scale (suc n) len i f =
+  let s = NTTInv_start 256 len 0 i f in
+  let e : NTTInv_len n (2 * len) (NTTInv_start 256 len 0 i (map g169 f)).0 (NTTInv_start 256 len 0 i (map g169 f)).1
+        ≡ map g169 (NTTInv_len n (2 * len) s.0 s.1) =
+    ap (λ p. NTTInv_len n (2 * len) p.0 p.1) (NTTInv_start-scale 256 len 0 i f) ∙ NTTInv_len-scale n (2 * len) s.0 s.1 in
+  elim (ltb len 256) as (λ b.
+      cond b (NTTInv_len n (2 * len) (NTTInv_start 256 len 0 i (map g169 f)).0 (NTTInv_start 256 len 0 i (map g169 f)).1) (map g169 f)
+      ≡ map g169 (cond b (NTTInv_len n (2 * len) s.0 s.1) f))
+    [ true ↦ e | false ↦ refl ]
+
+-- NTT⁻¹(f · R⁻¹) · R = NTT⁻¹(f): what the code's vector_intt_and_mul_r and
+-- poly_element_intt_and_mul_r give after a Montgomery product.
+pub NTTInv-unscale : (f : List ℕ) → poly_scalar_mul (NTTInv (poly_scalar_mul f 169)) 65536 ≡ NTTInv f
+unfolding NTTInv
+NTTInv-unscale f =
+  let L = NTTInv_len 256 2 127 f in
+  ap (λ l. map (λ v. mul_q v 65536) (map (λ v. mul_q v 3303) l)) (NTTInv_len-scale 256 2 127 f)
+    ∙ map-map (λ v. mul_q v 65536) (λ v. mul_q v 3303) (map g169 L)
+    ∙ map-map (λ v. mul_q (mul_q v 3303) 65536) g169 L
+    ∙ map-ext (λ v. mul_q (mul_q (mul_q v 169) 3303) 65536) (λ v. mul_q v 3303) L (λ v. omega)
+
+-- ── Adding the zero vector, and adding in either order ─────────────────────────────────
+
+pub zip_with-comm : (xs ys : List ℕ) → zip_with add_q xs ys ≡ zip_with add_q ys xs
+zip_with-comm [] [] = refl
+zip_with-comm [] (y ∷ ys) = refl
+zip_with-comm (x ∷ xs) [] = refl
+zip_with-comm (x ∷ xs) (y ∷ ys) = ap₂ (λ a l. a ∷ l) (let e : add_q x y ≡ add_q y x = omega in e) (zip_with-comm xs ys)
+
+pub vec_add-comm : (n : ℕ) (v w : List (List ℕ)) → vec_add n v w ≡ vec_add n w v
+vec_add-comm n v w = of_fn-ext n (λ i. poly_add (vec_at v i) (vec_at w i)) (λ i. poly_add (vec_at w i) (vec_at v i))
+  (λ i. zip_with-comm (vec_at v i) (vec_at w i))
+
+-- 0 + f = f, for f of 256 coefficients below q.
+pub poly_add-zero : (f : List ℕ) → length f ≡ 256 → ((k : ℕ) → k < 256 → get_or f k 0 < 3329) → poly_add poly_zero f ≡ f
+poly_add-zero f lf small =
+  let lz : length poly_zero ≡ 256 = length-replicate {A = ℕ} 256 0 in
+  ext_get_or 0 (poly_add poly_zero f) f (zip_with-length add_q poly_zero f (lz ∙ sym lf) ∙ lz ∙ sym lf) (λ k hk.
+    let lk : k < 256 = omega (hk, zip_with-length add_q poly_zero f (lz ∙ sym lf), lz) in
+    zip_with-at add_q poly_zero f k (omega (lk, lz)) (omega (lk, lf))
+      ∙ ap (λ z. add_q z (get_or f k 0)) (get_or-replicate {A = ℕ} 0 0 256 lk)
+      ∙ omega (small k lk))
+
+-- The zero vector, added to n polynomials of 256 coefficients below q, leaves them.
+pub vec_add-zero : (n : ℕ) (X : List (List ℕ)) → length X ≡ n
+  → ((i : ℕ) → i < n → (length (vec_at X i) ≡ 256) × ((k : ℕ) → k < 256 → get_or (vec_at X i) k 0 < 3329))
+  → vec_add n (vec_zero n) X ≡ X
+vec_add-zero n X lX ok =
+  let F = λ (i : ℕ). poly_add (vec_at (vec_zero n) i) (vec_at X i) in
+  ext_get_or [] (vec_add n (vec_zero n) X) X (of_fn-length n F ∙ sym lX) (λ i hi.
+    let li : i < n = omega (hi, of_fn-length n F) in
+    of_fn-at n F [] i li
+      ∙ ap (λ z. poly_add z (vec_at X i)) (get_or-replicate poly_zero [] n li)
+      ∙ poly_add-zero (vec_at X i) (ok i li).0 (ok i li).1)
+
+-- Each row of (Â ∘ v̂) · R⁻¹ has 256 coefficients below q.
+pub scaled-rows : (n : ℕ) (A : List (List (List ℕ))) (v : List (List ℕ)) (i : ℕ) → i < n
+  → (length (vec_at (map (λ f. poly_scalar_mul f 169) (MulVectorNTT n A v)) i) ≡ 256)
+  × ((k : ℕ) → k < 256 → get_or (vec_at (map (λ f. poly_scalar_mul f 169) (MulVectorNTT n A v)) i) k 0 < 3329)
+scaled-rows n A v i li =
+  let M = MulVectorNTT n A v in
+  let row : vec_at (map (λ f. poly_scalar_mul f 169) M) i ≡ poly_scalar_mul (vec_at M i) 169 =
+    get_or-map_of_lt M [] [] i (λ f. poly_scalar_mul f 169) (omega (li, MulVectorNTT-length n A v)) in
+  let lr : length (vec_at M i) ≡ 256 =
+    ap length (MulVectorNTT-row n A v i li) ∙ inner-length n 0 (get_or A i []) v poly_zero (length-replicate {A = ℕ} 256 0) in
+  ( ap length row ∙ length-map (vec_at M i) (λ x. mul_q x 169) ∙ lr
+  , λ k hk. subst (λ l. get_or l k 0 < 3329) (sym row)
+      (subst (λ y. y < 3329) (sym (get_or-map0 (λ x. mul_q x 169) (vec_at M i) k (omega))) (omega))
+  )
+
+-- NTT⁻¹ of each polynomial of (Â ∘ v̂) · R⁻¹, times R, is NTT⁻¹ of Â ∘ v̂'s.
+pub vec_NTTInv-unscale : (M : List (List ℕ))
+  → map (λ f. poly_scalar_mul f 65536) (map NTTInv (map (λ f. poly_scalar_mul f 169) M)) ≡ map NTTInv M
+vec_NTTInv-unscale M =
+  ap (map (λ f. poly_scalar_mul f 65536)) (map-map NTTInv (λ f. poly_scalar_mul f 169) M)
+    ∙ map-map (λ f. poly_scalar_mul f 65536) (λ f. NTTInv (poly_scalar_mul f 169)) M
+    ∙ map-ext2 (λ f. poly_scalar_mul (NTTInv (poly_scalar_mul f 169)) 65536) NTTInv M NTTInv-unscale
+
+-- ── (Â ∘ (v̂ · R)) · R⁻¹ = Â ∘ v̂ ─────────────────────────────────────────────────────────
+
+abbrev gR : ℕ → ℕ
+gR v = mul_q v 65536
+
+mul-scale : (a b : ℕ) → (a * gR b) % 3329 ≡ (a * b * 65536) % 3329
+mul-scale a b = mul-mod-mod a (b * 65536) 3329 ∙ ap (λ x. x % 3329) (sym (mul_assoc a b 65536))
+
+-- BaseCaseMultiply's first entry, with the second factor scaled.
+even-scale : (a0 a1 b0 b1 γ : ℕ)
+  → (a0 * gR b0 + a1 * gR b1 * γ) % 3329 ≡ gR ((a0 * b0 + a1 * b1 * γ) % 3329)
+even-scale a0 a1 b0 b1 γ =
+  let y : a1 * gR b1 * γ ≡ (a1 * γ) * gR b1 = grind in
+  let ring : a0 * b0 * 65536 + (a1 * γ) * b1 * 65536 ≡ (a0 * b0 + a1 * b1 * γ) * 65536 = grind in
+  add-mod (a0 * gR b0) (a1 * gR b1 * γ) 3329
+    ∙ ap₂ (λ x z. (x + z) % 3329) (mul-scale a0 b0) (ap (λ t. t % 3329) y ∙ mul-scale (a1 * γ) b1)
+    ∙ sym (add-mod (a0 * b0 * 65536) ((a1 * γ) * b1 * 65536) 3329)
+    ∙ ap (λ t. t % 3329) ring
+    ∙ sym (mod-mul-mod (a0 * b0 + a1 * b1 * γ) 65536 3329)
+
+odd-scale : (a0 a1 b0 b1 : ℕ) → (a0 * gR b1 + a1 * gR b0) % 3329 ≡ gR ((a0 * b1 + a1 * b0) % 3329)
+odd-scale a0 a1 b0 b1 =
+  let ring : a0 * b1 * 65536 + a1 * b0 * 65536 ≡ (a0 * b1 + a1 * b0) * 65536 = sym (add-mul (a0 * b1) (a1 * b0) 65536) in
+  add-mod (a0 * gR b1) (a1 * gR b0) 3329
+    ∙ ap₂ (λ x z. (x + z) % 3329) (mul-scale a0 b1) (mul-scale a1 b0)
+    ∙ sym (add-mod (a0 * b1 * 65536) (a1 * b0 * 65536) 3329)
+    ∙ ap (λ t. t % 3329) ring
+    ∙ sym (mod-mul-mod (a0 * b1 + a1 * b0) 65536 3329)
+
+pub MultiplyNTTs-scale : (f g : List ℕ) → MultiplyNTTs f (map gR g) ≡ map gR (MultiplyNTTs f g)
+MultiplyNTTs-scale f g =
+  let g0 : gR 0 ≡ 0 = omega in
+  let M = MultiplyNTTs f g in
+  let lM : length M ≡ 256 = MultiplyNTTs-length f g in
+  ext_get_or 0 (MultiplyNTTs f (map gR g)) (map gR M)
+    (MultiplyNTTs-length f (map gR g) ∙ sym (length-map M gR ∙ lM)) (λ k hk.
+      let lk : k < 256 = omega (hk, MultiplyNTTs-length f (map gR g)) in
+      let i = k / 2 in
+      let hi : i < 128 = omega lk in
+      let at' = MultiplyNTTs-at f (map gR g) i hi in
+      let at = MultiplyNTTs-at f g i hi in
+      let gb : (j : ℕ) → get_or (map gR g) j 0 ≡ gR (get_or g j 0) = λ j. get_or-map0 gR g j g0 in
+      let cases : (k ≡ 2 * i) ⊎ (k ≡ 2 * i + 1) = omega in
+      sym (get_or-map0 gR M k g0 ∙ elim cases [
+          inl e ↦
+            ap (λ x. gR (get_or M x 0)) e ∙ ap gR at.0
+              ∙ sym (even-scale (get_or f (2 * i) 0) (get_or f (2 * i + 1) 0) (get_or g (2 * i) 0) (get_or g (2 * i + 1) 0) (gamma_at i))
+              ∙ sym (at'.0 ∙ ap₂ (λ x z. (get_or f (2 * i) 0 * x + get_or f (2 * i + 1) 0 * z * gamma_at i) % 3329) (gb (2 * i)) (gb (2 * i + 1)))
+              ∙ ap (λ x. get_or (MultiplyNTTs f (map gR g)) x 0) (sym e)
+        | inr o ↦
+            ap (λ x. gR (get_or M x 0)) o ∙ ap gR at.1
+              ∙ sym (odd-scale (get_or f (2 * i) 0) (get_or f (2 * i + 1) 0) (get_or g (2 * i) 0) (get_or g (2 * i + 1) 0))
+              ∙ sym (at'.1 ∙ ap₂ (λ x z. (get_or f (2 * i) 0 * x + get_or f (2 * i + 1) 0 * z) % 3329) (gb (2 * i + 1)) (gb (2 * i)))
+              ∙ ap (λ x. get_or (MultiplyNTTs f (map gR g)) x 0) (sym o)
+        ]))
+
+-- The inner product's coefficients, with every polynomial of the second vector scaled.
+inner-scale : (j : ℕ) (W v : List (List ℕ)) (k : ℕ) → k < 256
+  → (get_or (inner_prefix j W (map (map gR) v)) k 0 ≡ gR (get_or (inner_prefix j W v) k 0))
+  × (get_or (inner_prefix j W v) k 0 < 3329)
+inner-scale zero W v k hk =
+  let z : get_or (inner_prefix 0 W v) k 0 ≡ 0 = unfold inner_prefix in get_or-replicate {A = ℕ} 0 0 256 hk in
+  let z' : get_or (inner_prefix 0 W (map (map gR) v)) k 0 ≡ 0 = unfold inner_prefix in get_or-replicate {A = ℕ} 0 0 256 hk in
+  (z' ∙ omega ∙ ap gR (sym z), omega z)
+inner-scale (suc j) W v k hk =
+  let ih = inner-scale j W v k hk in
+  let e : suc j ≡ j + 1 = omega in
+  let vj : vec_at (map (map gR) v) j ≡ map gR (vec_at v j) = get_or-map v [] j (map gR) in
+  let step' = prefix-at j W (map (map gR) v) k hk in
+  let step = prefix-at j W v k hk in
+  ( ap (λ m. get_or (inner_prefix m W (map (map gR) v)) k 0) e ∙ step'
+      ∙ ap₂ (λ a c. add_q a (get_or c k 0)) ih.0 (ap (MultiplyNTTs (vec_at W j)) vj ∙ MultiplyNTTs-scale (vec_at W j) (vec_at v j))
+      ∙ ap (add_q (gR (get_or (inner_prefix j W v) k 0))) (get_or-map0 gR (MultiplyNTTs (vec_at W j) (vec_at v j)) k (omega))
+      ∙ omega
+      ∙ ap gR (sym step ∙ ap (λ m. get_or (inner_prefix m W v) k 0) (sym e))
+  , omega (ap (λ m. get_or (inner_prefix m W v) k 0) e ∙ step)
+  )
+
+pub MulVectorNTT-unscale : (n : ℕ) (A : List (List (List ℕ))) (v : List (List ℕ))
+  → map (λ f. poly_scalar_mul f 169) (MulVectorNTT n A (map (λ f. poly_scalar_mul f 65536) v)) ≡ MulVectorNTT n A v
+unfolding inner_prefix
+MulVectorNTT-unscale n A v =
+  let V' = map (map gR) v in
+  let M' = MulVectorNTT n A V' in
+  let M = MulVectorNTT n A v in
+  ext_get_or [] (map (λ f. poly_scalar_mul f 169) M') M
+    (length-map M' (λ f. poly_scalar_mul f 169) ∙ MulVectorNTT-length n A V' ∙ sym (MulVectorNTT-length n A v)) (λ r hr.
+      let lr : r < n = omega (hr, length-map M' (λ f. poly_scalar_mul f 169), MulVectorNTT-length n A V') in
+      let row' : get_or M' r [] ≡ innerProductNTT n (get_or A r []) V' = MulVectorNTT-row n A V' r lr in
+      let row : get_or M r [] ≡ innerProductNTT n (get_or A r []) v = MulVectorNTT-row n A v r lr in
+      let P' = innerProductNTT n (get_or A r []) V' in
+      let P = innerProductNTT n (get_or A r []) v in
+      let lP' : length P' ≡ 256 = inner-length n 0 (get_or A r []) V' poly_zero (length-replicate {A = ℕ} 256 0) in
+      let lP : length P ≡ 256 = inner-length n 0 (get_or A r []) v poly_zero (length-replicate {A = ℕ} 256 0) in
+      get_or-map_of_lt M' [] [] r (λ f. poly_scalar_mul f 169) (omega (lr, MulVectorNTT-length n A V'))
+        ∙ ap (λ f. poly_scalar_mul f 169) row'
+        ∙ ext_get_or 0 (poly_scalar_mul P' 169) P (length-map P' (λ x. mul_q x 169) ∙ lP' ∙ sym lP) (λ k hk.
+            let lk : k < 256 = omega (hk, length-map P' (λ x. mul_q x 169), lP') in
+            let s = inner-scale n (get_or A r []) v k lk in
+            get_or-map0 (λ x. mul_q x 169) P' k (omega) ∙ ap (λ x. mul_q x 169) s.0 ∙ omega s.1)
+        ∙ sym row)

@@ -1,0 +1,493 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Kem ⦃this_target : ThisTarget⦄ where
+
+-- K-PKE.Encrypt and K-PKE.Decrypt (src/lib.rt, k_pke_encrypt and k_pke_decrypt) against the
+-- twin's Algorithms 14 and 15, composed from the kernels' contracts: the Montgomery factors
+-- cancel (proofs/Algebra.antt), and the slices of the ciphertext are the twin's c₁ and c₂.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use
+    drop-drop, drop-take, drop_of_length-le, ext_get_or, get_or, length-drop, length-map, length-take, length-take_of_le,
+    take-append-drop, take_left, drop_left, take_of_length-le
+from std.List use map, append_assoc, append-nil
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from Rattle.fips202.specs.Fips202 use of_fn
+from Rattle.fips203.specs.Fips203 use
+    ByteDecode, ByteEncode, K_PKE_Decrypt, K_PKE_Encrypt, ML_KEM_1024, ML_KEM_512, ML_KEM_768, MulVectorNTT, NTTInv,
+    PRF, ParameterSet, SampleMatrix, SamplePolyCBD, SampleVector, innerProductNTT, k, poly_Compress, poly_Decompress,
+    poly_add, poly_scalar_mul, poly_sub, slice, transpose, vec_ByteDecode, vec_ByteEncode, vec_Compress, vec_Decompress,
+    vec_NTT, vec_NTTInv, vec_add, vec_zero, dᵤ, dᵥ, η₁, η₂
+from Rattle.mlkem.types use key-PolyElement as PolyElementValue
+from Rattle.mlkem.specs use generated, matrix, polys, set_of
+from Rattle.mlkem.crate.proofs.Algebra use NTTInv-unscale, scaled-rows, vec_NTTInv-unscale, vec_add-zero
+from Rattle.mlkem.crate.proofs.Kpke use SampleVector-next, prf-cbd
+from Rattle.mlkem.crate.proofs.Matrix use MulVectorNTT-length
+from Rattle.mlkem.crate.needs use k_pke_decrypt-returns-clause-decrypted-goal, k_pke_encrypt-returns-clause-encrypted-goal,
+    encapsulate_internal-returns-clause-encapsulated-goal, decapsulate-returns-clause-decapsulated-goal,
+    key_expand_from_private_seed-returns-clause-generated-goal
+from Rattle.fips203.specs.Fips203 use K_PKE_KeyGen
+from native.List use length-append, set, set-eq-take-append-cons-drop, take-append
+from native.Nat use mul-le-mul
+from Rattle.mlkem.crate.proofs.Algebra use MulVectorNTT-unscale, vec_add-comm
+from Rattle.fips202.specs.Fips202 use shake256
+from Rattle.fips203.specs.Fips203 use Decaps_internal, J, bytes_eq
+from Rattle.mlkem.specs use ciphertext_size
+from Rattle.mlkem.crate.proofs.ModCheck use bytes_eq-refl, bytes_eq-true
+from Rattle.mlkem.crate.proofs.Kpke use shake256-length
+from native.Bits use zero-bit_and
+from RattleGenerated.Prelude use bit_and
+from native.List use length-replicate, replicate
+from Rattle.fips202.specs.Fips202 use sha3_512
+from Rattle.fips203.specs.Fips203 use Encaps_internal, G, H
+
+-- The size of c₁, written as the code and as the twin write it.
+pub cbu-eq : (P : ParameterSet) → k P * dᵤ P * (256 / 8) ≡ 32 * dᵤ P * k P
+cbu-eq ML_KEM_512 = refl
+cbu-eq ML_KEM_768 = refl
+cbu-eq ML_KEM_1024 = refl
+
+-- A list whose bytes from n on are none has at most n.
+pub take-of-drop-nil : (l : List ℕ) (n : ℕ) → drop n l ≡ [] → take n l ≡ l
+take-of-drop-nil l n h =
+  let le : length l ≤ n = omega (ap length h, length-drop n l) in
+  take_of_length-le l {i = n} le
+
+-- The twin's K-PKE.Decrypt, with the code's k, d_u and d_v.
+pub decrypt-eq : (P : ParameterSet) (dk c : List ℕ) (n du dv : ℕ) → n ≡ k P → du ≡ dᵤ P → dv ≡ dᵥ P
+  → ByteEncode 1 (poly_Compress 1 (poly_sub (poly_Decompress dv (ByteDecode dv (take (32 * dv) (drop (32 * du * n) c))))
+      (NTTInv (innerProductNTT n (vec_ByteDecode n 12 dk) (vec_NTT (vec_Decompress du (vec_ByteDecode n du (take (32 * du * n) c))))))))
+    ≡ K_PKE_Decrypt P dk c
+unfolding K_PKE_Decrypt
+decrypt-eq P dk c n du dv en edu edv = rw (en, edu, edv) refl
+
+pub k_pke_decrypt-returns-clause-decrypted {𝓁} : k_pke_decrypt-returns-clause-decrypted-goal {𝓁}
+k_pke_decrypt-returns-clause-decrypted known dk_pke hs =
+  let key = known.args.pk_mlkem_key.now in
+  let P = set_of key in
+  let pm = known.ranges.pk_mlkem_key-invariant.valid.9 in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let n = key.params.n_rows in
+  let du = key.params.n_bits_of_u in
+  let dv = key.params.n_bits_of_v in
+  let ct = known.args.pb_read_ciphertext.now in
+  let cb : known.cb_u.result ≡ 32 * du * n =
+    known.cb_u.is ∙ ap₂ (λ a c. a * c * (256 / 8)) pm.0 pm.3 ∙ cbu-eq P ∙ ap₂ (λ a c. 32 * a * c) (sym pm.3) (sym pm.0) in
+  let c1 : known.index.result.now ≡ take (32 * du * n) ct = known.index.ensures.value ∙ ap (λ m. take m ct) cb in
+  let c2 : known.index-3.result.now ≡ drop (32 * du * n) ct = known.index-3.ensures.value ∙ ap (λ m. drop m ct) cb in
+  let lpvu : length known.index-pvu.result.old ≡ n =
+    ap length known.index-pvu.ensures.value.0 ∙ length-take_of_le n known.args.p_comp_temps.old.max_size_vector0
+      (omega (vp.1, known.ranges.p_comp_temps-max_size_vector0-length)) in
+  let u1 : polys known.borrow-vector_decode_and_decompress.new
+        ≡ vec_Decompress du (vec_ByteDecode n du (take (32 * du * n) ct)) =
+    known.vector_decode_and_decompress-sc_error.ensures.decompressed vp.5
+      ∙ ap₂ (λ m src. vec_Decompress du (vec_ByteDecode m du src)) lpvu c1 in
+  let U : polys known.borrow-vector_ntt.new ≡ vec_NTT (vec_Decompress du (vec_ByteDecode n du (take (32 * du * n) ct))) =
+    known.vector_ntt.ensures.value ∙ ap vec_NTT u1 in
+  let s_now : known.index-2.result.now ≡ take n key.s = known.index-2.ensures.value in
+  let ls : length known.index-2.result.now ≡ n =
+    ap length s_now ∙ length-take_of_le n key.s (omega (vp.1, known.ranges.pk_mlkem_key-s-length)) in
+  let S : polys known.index-2.result.now ≡ vec_ByteDecode n 12 dk_pke = ap polys s_now ∙ hs in
+  let IP = innerProductNTT n (vec_ByteDecode n 12 dk_pke) (vec_NTT (vec_Decompress du (vec_ByteDecode n du (take (32 * du * n) ct)))) in
+  let dot : known.borrow-vector_mont_dot_product-2.new.c ≡ poly_scalar_mul IP 169 =
+    known.vector_mont_dot_product.ensures.value
+      ∙ ap (λ m. poly_scalar_mul (innerProductNTT m (polys known.index-2.result.now) (polys known.borrow-vector_ntt.new)) 169) ls
+      ∙ ap₂ (λ a c. poly_scalar_mul (innerProductNTT n a c) 169) S U in
+  let X : known.borrow-poly_element_intt_and_mul_r.new.c ≡ NTTInv IP =
+    known.poly_element_intt_and_mul_r.ensures.value
+      ∙ ap (λ f. poly_scalar_mul (NTTInv f) 65536) dot
+      ∙ NTTInv-unscale IP in
+  let V : known.borrow-poly_element_decode_and_decompress.new.c
+        ≡ poly_Decompress dv (ByteDecode dv (take (32 * dv) (drop (32 * du * n) ct))) =
+    known.poly_element_decode_and_decompress-sc_error.ensures.decompressed vp.7
+      ∙ ap (λ src. poly_Decompress dv (ByteDecode dv (take (32 * dv) src))) c2 in
+  let W : known.borrow-poly_element_sub_from_in_place.new.c
+        ≡ poly_sub (poly_Decompress dv (ByteDecode dv (take (32 * dv) (drop (32 * du * n) ct)))) (NTTInv IP) =
+    known.poly_element_sub_from_in_place.ensures.value ∙ ap₂ poly_sub V X in
+  let enc = known.poly_element_compress_and_encode.ensures in
+  let mnew : known.args.pb_decrypted_random.new ≡ take 32 known.args.pb_decrypted_random.new =
+    sym (take-of-drop-nil known.args.pb_decrypted_random.new 32
+      (enc.rest ∙ ap (λ m. drop m known.args.pb_decrypted_random.old) (let e : 32 * 1 ≡ 32 = refl in e) ∙ drop_of_length-le known.args.pb_decrypted_random.old {i = 32} (omega known.ranges.pb_decrypted_random-length))) in
+  let M : known.args.pb_decrypted_random.new
+        ≡ ByteEncode 1 (poly_Compress 1 (poly_sub (poly_Decompress dv (ByteDecode dv (take (32 * dv) (drop (32 * du * n) ct)))) (NTTInv IP))) =
+    mnew ∙ enc.compressed (omega) ∙ ap (λ w. ByteEncode 1 (poly_Compress 1 w)) W in
+  M ∙ decrypt-eq P dk_pke ct n du dv pm.0 pm.3 pm.4
+
+-- Rewriting the three inputs of the matrix kernel's contract.
+ap₃-mv : (n : ℕ) (d d' : List (List ℕ)) (A A' : List (List (List ℕ))) (v v' : List (List ℕ)) → d ≡ d' → A ≡ A' → v ≡ v'
+  → vec_add n d (map (λ f. poly_scalar_mul f 169) (MulVectorNTT n A v))
+    ≡ vec_add n d' (map (λ f. poly_scalar_mul f 169) (MulVectorNTT n A' v'))
+ap₃-mv n d d' A A' v v' ed eA ev = rw (ed, eA, ev) refl
+
+-- The twin's K-PKE.Encrypt, with the code's k, d_u, d_v, η₁ and η₂.
+pub encrypt-eq : (P : ParameterSet) (ek msg r : List ℕ) (n du dv e1 e2 : ℕ)
+  → n ≡ k P → du ≡ dᵤ P → dv ≡ dᵥ P → e1 ≡ η₁ P → e2 ≡ η₂
+  → vec_ByteEncode du (vec_Compress du (vec_add n (vec_NTTInv (MulVectorNTT n (transpose n (SampleMatrix n (slice ek (384 * n) 32)))
+        (vec_NTT (SampleVector n e1 r 0).0))) (SampleVector n e2 r (SampleVector n e1 r 0).1).0))
+    ++ ByteEncode dv (poly_Compress dv (poly_add (poly_add (NTTInv (innerProductNTT n (vec_ByteDecode n 12 (slice ek 0 (384 * n)))
+        (vec_NTT (SampleVector n e1 r 0).0))) (SamplePolyCBD e2 (PRF e2 r (SampleVector n e2 r (SampleVector n e1 r 0).1).1)))
+        (poly_Decompress 1 (ByteDecode 1 msg))))
+    ≡ K_PKE_Encrypt P ek msg r
+unfolding K_PKE_Encrypt
+encrypt-eq P ek msg r n du dv e1 e2 en edu edv ee1 ee2 = rw (en, edu, edv, ee1, ee2) refl
+
+pub k_pke_encrypt-returns-clause-encrypted {𝓁} : k_pke_encrypt-returns-clause-encrypted-goal {𝓁}
+k_pke_encrypt-returns-clause-encrypted known ek ready =
+  let key = known.args.pk_mlkem_key.now in
+  let P = set_of key in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let pm = vp.9 in
+  let n = key.params.n_rows in
+  let du = key.params.n_bits_of_u in
+  let dv = key.params.n_bits_of_v in
+  let e1 = key.params.n_eta1 in
+  let e2 = key.params.n_eta2 in
+  let r = known.args.r_outer.now in
+  let msg = known.args.pb_random.now in
+  let ct0 = known.args.pb_ciphertext.old in
+  let ρ = slice ek (384 * n) 32 in
+  let At = transpose n (SampleMatrix n ρ) in
+  let Y = (SampleVector n e1 r 0).0 in
+  let N1 = (SampleVector n e1 r 0).1 in
+  let N2 = (SampleVector n e2 r N1).1 in
+  let nx1 : N1 ≡ n = SampleVector-next n e1 r 0 ∙ omega in
+  let nx2 : N2 ≡ 2 * n = SampleVector-next n e2 r N1 ∙ omega nx1 in
+  -- ŷ
+  let lpr : length known.index-pvr_inner.result.old ≡ n =
+    ap length known.index-pvr_inner.ensures.value.0 ∙ length-take_of_le n known.args.p_comp_temps.old.max_size_vector0
+      (omega (vp.1, known.ranges.p_comp_temps-max_size_vector0-length)) in
+  let yv : polys known.borrow-sample_vector_cbd-3.new ≡ Y =
+    known.sample_vector_cbd.ensures.value ∙ ap (λ m. (SampleVector m e1 r 0).0) lpr in
+  let yh : polys known.borrow-vector_ntt.new ≡ vec_NTT Y = known.vector_ntt.ensures.value ∙ ap vec_NTT yv in
+  let lyh : length known.borrow-vector_ntt.new ≡ n = known.borrow-vector_ntt.length ∙ known.borrow-sample_vector_cbd-3.length ∙ lpr in
+  -- u
+  let lpt : length known.index-pv_tmp.result.old ≡ n =
+    ap length known.index-pv_tmp.ensures.value.0 ∙ length-take_of_le n known.args.p_comp_temps.old.max_size_vector1
+      (omega (vp.1, known.ranges.p_comp_temps-max_size_vector1-length)) in
+  let zv : polys known.borrow-vector_set_zero.new ≡ vec_zero n = known.vector_set_zero.ensures.value ∙ ap vec_zero lpt in
+  let mat : matrix n known.index.result.now ≡ At = ap (matrix n) known.index.ensures.value ∙ ready.1 in
+  let M = MulVectorNTT n At (vec_NTT Y) in
+  let mv : polys known.borrow-matrix_vector_mont_mul_and_add-2.new ≡ map (λ f. poly_scalar_mul f 169) M =
+    known.matrix_vector_mont_mul_and_add.ensures.value
+      ∙ ap₃-mv n (polys known.borrow-vector_set_zero.new) (vec_zero n) (matrix n known.index.result.now) At
+          (polys known.borrow-vector_ntt.new) (vec_NTT Y) zv mat yh
+      ∙ vec_add-zero n (map (λ f. poly_scalar_mul f 169) M)
+          (length-map M (λ f. poly_scalar_mul f 169) ∙ MulVectorNTT-length n At (vec_NTT Y))
+          (λ i hi. scaled-rows n At (vec_NTT Y) i hi) in
+  let iv : polys known.borrow-vector_intt_and_mul_r.new ≡ vec_NTTInv M =
+    known.vector_intt_and_mul_r.ensures.value ∙ ap (λ v. map (λ f. poly_scalar_mul f 65536) (vec_NTTInv v)) mv
+      ∙ vec_NTTInv-unscale M in
+  let liv : length known.borrow-vector_intt_and_mul_r.new ≡ n =
+    known.borrow-vector_intt_and_mul_r.length ∙ known.borrow-matrix_vector_mont_mul_and_add-2.length
+      ∙ known.borrow-vector_set_zero.length ∙ lpt in
+  let U = vec_add n (vec_NTTInv M) (SampleVector n e2 r N1).0 in
+  let uv : polys known.borrow-add_sampled_vector_cbd-4.new ≡ U =
+    known.add_sampled_vector_cbd.ensures.value
+      ∙ ap₂ (λ m v. vec_add m v (SampleVector m e2 r n).0) liv iv
+      ∙ ap (λ x. vec_add n (vec_NTTInv M) (SampleVector n e2 r x).0) (sym nx1) in
+  let c1 : known.borrow.new ≡ vec_ByteEncode du (vec_Compress du U) =
+    known.vector_compress_and_encode.ensures.compressed vp.5 ∙ ap (λ v. vec_ByteEncode du (vec_Compress du v)) uv in
+  -- v
+  let tv : polys known.index-3.result.now ≡ vec_ByteDecode n 12 (slice ek 0 (384 * n)) = ap polys known.index-3.ensures.value ∙ ready.0 in
+  let lt3 : length known.index-3.result.now ≡ n =
+    ap length known.index-3.ensures.value ∙ length-take_of_le n key.t (omega (vp.1, known.ranges.pk_mlkem_key-t-length)) in
+  let IP = innerProductNTT n (vec_ByteDecode n 12 (slice ek 0 (384 * n))) (vec_NTT Y) in
+  let dot : known.borrow-vector_mont_dot_product-2.new.c ≡ poly_scalar_mul IP 169 =
+    known.vector_mont_dot_product.ensures.value
+      ∙ ap (λ m. poly_scalar_mul (innerProductNTT m (polys known.index-3.result.now) (polys known.borrow-vector_ntt.new)) 169) lt3
+      ∙ ap₂ (λ a c. poly_scalar_mul (innerProductNTT n a c) 169) tv yh in
+  let X : known.borrow-poly_element_intt_and_mul_r.new.c ≡ NTTInv IP =
+    known.poly_element_intt_and_mul_r.ensures.value ∙ ap (λ f. poly_scalar_mul (NTTInv f) 65536) dot ∙ NTTInv-unscale IP in
+  let buf = known.borrow-add_sampled_vector_cbd.new in
+  let lends4 = known.index-4.ensures.value in
+  let E2 : known.borrow-poly_element_sample_cbd_from_bytes.new.c ≡ SamplePolyCBD e2 (PRF e2 r N2) =
+    prf-cbd buf known.index-4.result.old known.borrow-2.new known.borrow-index-4.new
+      known.borrow-poly_element_sample_cbd_from_bytes.new.c r e2 (2 * n) vp.3
+      known.ranges-returned-cbd_sample_buffer-2.cbd_sample_buffer-length lends4.0
+      (lends4.1 ∙ ap (λ l. (take 0 (take (64 * e2) buf) ++ l) ++ drop (64 * e2) buf) known.end-value-2)
+      known.prf.ensures.value known.poly_element_sample_cbd_from_bytes.ensures.sampled
+      ∙ ap (λ x. SamplePolyCBD e2 (PRF e2 r x)) (sym nx2) in
+  let V1 : known.borrow-poly_element_add_in_place.new.c ≡ poly_add (NTTInv IP) (SamplePolyCBD e2 (PRF e2 r N2)) =
+    known.poly_element_add_in_place.ensures.value ∙ ap₂ poly_add X E2 in
+  let mu : known.borrow-poly_element_decode_and_decompress.new.c ≡ poly_Decompress 1 (ByteDecode 1 msg) =
+    known.poly_element_decode_and_decompress.ensures.decompressed (omega)
+      ∙ ap (λ l. poly_Decompress 1 (ByteDecode 1 l)) (take_of_length-le msg {i = 32 * 1} (omega known.ranges.pb_random-length)) in
+  let Vv = poly_add (poly_add (NTTInv IP) (SamplePolyCBD e2 (PRF e2 r N2))) (poly_Decompress 1 (ByteDecode 1 msg)) in
+  let V : known.borrow-poly_element_add_in_place-2.new.c ≡ Vv = known.poly_element_add_in_place-2.ensures.value ∙ ap₂ poly_add V1 mu in
+  -- the ciphertext
+  let cbu : known.cb_u.result ≡ 32 * du * n =
+    known.cb_u.is ∙ ap₂ (λ a c. a * c * (256 / 8)) pm.0 pm.3 ∙ cbu-eq P ∙ ap₂ (λ a c. 32 * a * c) (sym pm.3) (sym pm.0) in
+  let lct : length ct0 ≡ known.cb_u.result + 32 * dv =
+    known.requires ∙ ap₂ (λ a c. a * c * 32 + key.params.n_bits_of_v * 32) refl refl ∙ omega cbu in
+  let B3 = known.borrow-index-3.new in
+  let lends2 = known.index-2.ensures.value in
+  let lc1 : length known.borrow.new ≡ known.cb_u.result =
+    known.borrow.length ∙ ap length lends2.0 ∙ length-take_of_le known.cb_u.result ct0 (omega lct) in
+  let b3 : B3 ≡ known.borrow.new ++ drop known.cb_u.result ct0 = lends2.1 ∙ ap (λ l. (take 0 (take known.cb_u.result ct0) ++ l) ++ drop known.cb_u.result ct0) known.end-value in
+  let lends5 = known.index-5.ensures.value in
+  let r5 : known.index-5.result.old ≡ drop known.cb_u.result ct0 =
+    lends5.0 ∙ ap (drop known.cb_u.result) b3 ∙ ap (λ m. drop m (known.borrow.new ++ drop known.cb_u.result ct0)) (sym lc1)
+      ∙ drop_left known.borrow.new (drop known.cb_u.result ct0) in
+  let enc = known.poly_element_compress_and_encode.ensures in
+  let c2 : known.borrow-3.new ≡ ByteEncode dv (poly_Compress dv Vv) =
+    sym (take-of-drop-nil known.borrow-3.new (32 * dv) (enc.rest ∙ ap (drop (32 * dv)) r5 ∙ drop-drop (32 * dv) known.cb_u.result ct0
+      ∙ drop_of_length-le ct0 {i = known.cb_u.result + 32 * dv} (omega lct)))
+      ∙ enc.compressed vp.7 ∙ ap (λ f. ByteEncode dv (poly_Compress dv f)) V in
+  let front : take known.cb_u.result B3 ≡ known.borrow.new =
+    ap (take known.cb_u.result) b3 ∙ ap (λ m. take m (known.borrow.new ++ drop known.cb_u.result ct0)) (sym lc1)
+      ∙ take_left known.borrow.new (drop known.cb_u.result ct0) in
+  known.end-pb_ciphertext
+    ∙ lends5.1 ∙ ap (λ l. take known.cb_u.result B3 ++ l) known.end-value-3
+    ∙ ap₂ (λ a c. a ++ c) (front ∙ c1) c2
+    ∙ encrypt-eq P ek msg r n du dv e1 e2 pm.0 pm.3 pm.4 pm.1 pm.2
+
+-- ML-KEM.Encaps_internal (Algorithm 17): (K, r) = G(m ‖ H(ek)), then K-PKE.Encrypt with r.
+pub encapsulate_internal-returns-clause-encapsulated {𝓁} : encapsulate_internal-returns-clause-encapsulated-goal {𝓁}
+unfolding Encaps_internal G
+encapsulate_internal-returns-clause-encapsulated known ek ready ls lc =
+  let key = known.args.pk_mlkem_key.now in
+  let msg = known.args.pb_random.now in
+  let hout = known.borrow-hash_g-2.new in
+  let hv : hout ≡ sha3_512 (msg ++ H ek) = known.hash_g.ensures.value ∙ ap (λ h. sha3_512 (msg ++ h)) ready.2 in
+  let lends = known.index.ensures.value in
+  let old = known.args.pb_agreed_secret.old in
+  let K : known.borrow-index.new ≡ take 32 hout =
+    lends.1 ∙ ap (λ l. (take 0 (take 32 old) ++ l) ++ drop 32 old) (known.copy_from_slice.ensures.value ∙ known.index-2.ensures.value)
+      ∙ ap (λ l. take 32 hout ++ l) (drop_of_length-le old {i = 32} (omega ls))
+      ∙ append-nil (take 32 hout) in
+  let cbas : known.len-cb_agreed_secret.result ≡ 32 = known.len-cb_agreed_secret.ensures.value ∙ ls in
+  let r : known.borrow-copy_from_slice.new ≡ take 32 (drop 32 hout) =
+    known.copy_from_slice-2.ensures.value ∙ known.index-3.ensures.value
+      ∙ ap₂ (λ a c. drop a (take c hout)) cbas (ap (λ x. x + 32) cbas)
+      ∙ drop-take 32 64 hout in
+  ap₂ (λ a c. (a, c)) (known.end-pb_agreed_secret ∙ K ∙ ap (take 32) hv)
+    (known.end-pb_ciphertext ∙ known.k_pke_encrypt.ensures.encrypted ek ready ∙ ap (K_PKE_Encrypt (set_of key) ek msg) (r ∙ ap (λ x. take 32 (drop 32 x)) hv))
+
+-- The copy's size: 0 when the ciphertexts match, 32 when they do not.
+mask-copy : (b : Bool) (w cb : ℕ) → w ≡ (cond b 1 0 + 2 ^ 32 - 1) % 2 ^ 32 → cb ≡ bit_and w 32 → cb ≡ cond b 0 32
+mask-copy true w cb ew ec = ec ∙ ap (λ x. bit_and x 32) ew
+mask-copy false w cb ew ec = ec ∙ ap (λ x. bit_and x 32) ew
+
+-- The twin's ML-KEM.Decaps_internal, with the code's k.
+pub decaps-eq : (P : ParameterSet) (dk c : List ℕ) (n : ℕ) → n ≡ k P
+  → cond (bytes_eq c (K_PKE_Encrypt P (slice dk (384 * n) (384 * n + 32)) (K_PKE_Decrypt P (slice dk 0 (384 * n)) c)
+            (G (K_PKE_Decrypt P (slice dk 0 (384 * n)) c ++ slice dk (768 * n + 32) 32)).1))
+       (G (K_PKE_Decrypt P (slice dk 0 (384 * n)) c ++ slice dk (768 * n + 32) 32)).0
+       (J (slice dk (768 * n + 64) 32 ++ c))
+    ≡ Decaps_internal P dk c
+unfolding Decaps_internal
+decaps-eq P dk c n en = rw en refl
+
+-- ML-KEM.Decaps_internal (Algorithm 18): m′ = K-PKE.Decrypt(dkPKE, c); (K′, c′) by re-encryption;
+-- K̄ = J(z ‖ c); K′ if c′ = c, else K̄, by the constant-time comparison and copy.
+pub decapsulate-returns-clause-decapsulated {𝓁} : decapsulate-returns-clause-decapsulated-goal {𝓁}
+unfolding Encaps_internal J
+decapsulate-returns-clause-decapsulated known dk ready lc ls hk =
+  let key = known.args.pk_mlkem_key.now in
+  let P = set_of key in
+  let n = key.params.n_rows in
+  let pm = known.ranges.pk_mlkem_key-invariant.valid.9 in
+  let c = known.args.pb_ciphertext.now in
+  let rd : known.borrow-copy_from_slice.new ≡ c = known.copy_from_slice.ensures.value in
+  let dkp = slice dk 0 (384 * n) in
+  let ekp = slice dk (384 * n) (384 * n + 32) in
+  let h = slice dk (768 * n + 32) 32 in
+  let z = slice dk (768 * n + 64) 32 in
+  let m' = known.borrow-k_pke_decrypt.new in
+  let mv : m' ≡ K_PKE_Decrypt P dkp c = known.k_pke_decrypt.ensures.decrypted dkp ready.1 ∙ ap (K_PKE_Decrypt P dkp) rd in
+  let lcb : known.len-cb_ciphertext.result ≡ ciphertext_size key.params = known.len-cb_ciphertext.ensures.value ∙ lc in
+  let lre : length known.index-pb_reencapsulated_ciphertext.result.old ≡ ciphertext_size key.params =
+    ap length known.index-pb_reencapsulated_ciphertext.ensures.value.0
+      ∙ length-take_of_le known.len-cb_ciphertext.result (replicate 1568 0)
+          (omega (known.len-cb_ciphertext.range, lcb, length-replicate {A = ℕ} 1568 0, known.ranges.pk_mlkem_key-invariant.valid.8,
+            known.if-cb_ciphertext-cb_u.is, known.cb_u.is, known.cb_v.is))
+      ∙ lcb in
+  let enc = known.encapsulate_internal-sc_error.ensures.encapsulated ekp ready.0 (length-replicate {A = ℕ} 32 0) lre in
+  let Kp = known.borrow-encapsulate_internal.new in
+  let cp = known.borrow-encapsulate_internal-3.new in
+  let hh : H ekp ≡ h = sym ready.0.2 ∙ ready.2 in
+  let Gv = G (m' ++ h) in
+  let Kpv : Kp ≡ Gv.0 = ap (λ p. p.0) enc ∙ ap (λ x. (G (m' ++ x)).0) hh in
+  let cpv : cp ≡ K_PKE_Encrypt P ekp m' Gv.1 = ap (λ p. p.1) enc ∙ ap (λ x. K_PKE_Encrypt P ekp m' (G (m' ++ x)).1) hh in
+  let Kb = known.borrow-hash_j-2.new in
+  let Kbv : Kb ≡ shake256 (z ++ c) 32 = known.hash_j.ensures.value ∙ ap₂ (λ a b. shake256 (a ++ b) 32) ready.3 rd in
+  let succ = known.const_time_slices_equal-successful_reencrypt in
+  let cbv : known.cb_copy.result ≡ cond succ.result 0 32 =
+    mask-copy succ.result known.wrapping_sub.result known.cb_copy.result known.wrapping_sub.ensures.value known.cb_copy.is in
+  let out : known.args.pb_agreed_secret.new ≡ take known.cb_copy.result Kb ++ drop known.cb_copy.result Kp =
+    known.end-pb_agreed_secret ∙ known.copy_from_slice-2.ensures.value ∙ known.const_time_array_copy.ensures.value in
+  let C' = K_PKE_Encrypt P ekp m' Gv.1 in
+  let code : known.args.pb_agreed_secret.new ≡ cond (bytes_eq c C') Gv.0 (shake256 (z ++ c) 32) =
+    elim succ.result as (λ b. succ.result ≡ b → known.args.pb_agreed_secret.new ≡ cond (bytes_eq c C') Gv.0 (shake256 (z ++ c) 32)) [
+      true ↦ λ e.
+        let same : C' ≡ c = sym cpv ∙ succ.ensures.value.0 e ∙ rd in
+        let be : bytes_eq c C' ≡ true = ap (bytes_eq c) same ∙ bytes_eq-refl c in
+        out ∙ ap (λ x. take x Kb ++ drop x Kp) (cbv ∙ ap (λ b. cond b 0 32) e) ∙ Kpv ∙ ap (λ b. cond b Gv.0 (shake256 (z ++ c) 32)) (sym be)
+    | false ↦ λ e.
+        let diff : (bytes_eq c C' ≡ true) → ⊥ = λ t.
+          let eqc : cp ≡ known.borrow-copy_from_slice.new = cpv ∙ sym (bytes_eq-true c C' t) ∙ sym rd in
+          grind_qf only (succ.ensures.value.1 eqc, e) in
+        let be : bytes_eq c C' ≡ false =
+          elim (bytes_eq c C') as (λ b. bytes_eq c C' ≡ b → bytes_eq c C' ≡ false) [
+            true ↦ λ t. absurd (diff t)
+          | false ↦ λ f. f
+          ] refl in
+        let lKb : length Kb ≡ 32 = ap length Kbv ∙ shake256-length (z ++ c) 32 in
+        let lKp : length Kp ≤ 32 = omega (ap length Kpv, length-take 32 (sha3_512 (m' ++ h))) in
+        out ∙ ap (λ x. take x Kb ++ drop x Kp) (cbv ∙ ap (λ b. cond b 0 32) e)
+          ∙ ap₂ (λ a b. a ++ b) (take_of_length-le Kb {i = 32} (omega lKb)) (drop_of_length-le Kp {i = 32} lKp)
+          ∙ append-nil Kb ∙ Kbv ∙ ap (λ b. cond b Gv.0 (shake256 (z ++ c) 32)) (sym be)
+    ] refl in
+  code ∙ ap (λ x. cond (bytes_eq c (K_PKE_Encrypt P ekp x (G (x ++ h)).1)) (G (x ++ h)).0 (shake256 (z ++ c) 32)) mv
+    ∙ decaps-eq P dk c n pm.0
+
+-- ── K-PKE.KeyGen (key_expand_from_private_seed) ────────────────────────────────────────
+
+-- A mutable subslice from 0 to e, filled with b.
+pub lend0 : {A : Type 0} (old new pnew b : List A) (e : ℕ)
+  → new ≡ (take 0 (take e old) ++ pnew) ++ drop e old → pnew ≡ b → new ≡ b ++ drop e old
+lend0 old new pnew b e h p = h ∙ ap (λ l. l ++ drop e old) p
+
+pub front0 : {A : Type 0} (b r : List A) (e : ℕ) → length b ≡ e → take e (b ++ r) ≡ b
+front0 b r e l = ap (λ m. take m (b ++ r)) (sym l) ∙ take_left b r
+
+-- The 33 bytes that G hashes: d, then k at index 32.
+d-k : (d R : List ℕ) (k : ℕ) → length d ≡ 32 → 1 ≤ length R → take 33 (set (d ++ R) 32 k) ≡ d ++ [ k ]
+d-k d R k ld lr =
+  let l = d ++ R in
+  let ll : length l ≡ 32 + length R = length-append d R ∙ omega ld in
+  ap (take 33) (set-eq-take-append-cons-drop l 32 k (omega (ll, lr)))
+    ∙ take-append 33 (take 32 l) (k ∷ drop 33 l)
+    ∙ ap₂ (λ a c. a ++ c) (take_of_length-le (take 32 l) {i = 33} (omega (length-take 32 l, ll)))
+        (ap (λ m. take m (k ∷ drop 33 l)) (let e : 33 - length (take 32 l) ≡ 1 = omega (length-take 32 l, ll) in e))
+    ∙ ap (λ a. a ++ [ k ]) (front0 d R 32 ld)
+
+-- The twin's K-PKE.KeyGen, with the code's k and η₁.
+pub keygen-eq : (P : ParameterSet) (d : List ℕ) (n e1 : ℕ) → n ≡ k P → e1 ≡ η₁ P
+  → K_PKE_KeyGen P d
+    ≡ ( vec_ByteEncode 12 (vec_add n (MulVectorNTT n (SampleMatrix n (take 32 (sha3_512 (d ++ [ n ]))))
+            (vec_NTT (SampleVector n e1 (take 32 (drop 32 (sha3_512 (d ++ [ n ])))) 0).0))
+          (vec_NTT (SampleVector n e1 (take 32 (drop 32 (sha3_512 (d ++ [ n ]))))
+            (SampleVector n e1 (take 32 (drop 32 (sha3_512 (d ++ [ n ])))) 0).1).0))
+        ++ take 32 (sha3_512 (d ++ [ n ]))
+      , vec_ByteEncode 12 (vec_NTT (SampleVector n e1 (take 32 (drop 32 (sha3_512 (d ++ [ n ])))) 0).0) )
+unfolding K_PKE_KeyGen G
+keygen-eq P d n e1 en ee = rw (en, ee) refl
+
+pub key_expand_from_private_seed-returns-clause-generated {𝓁} : key_expand_from_private_seed-returns-clause-generated-goal {𝓁}
+key_expand_from_private_seed-returns-clause-generated known =
+  let key = known.args.pk_mlkem_key.old in
+  let key' = known.args.pk_mlkem_key.new in
+  let ek = known.end-pk_mlkem_key in
+  let P = set_of key in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let pm = vp.9 in
+  let n = key.params.n_rows in
+  let e1 = key.params.n_eta1 in
+  let d = key.private_seed in
+  let ld : length d ≡ 32 = known.ranges.pk_mlkem_key-private_seed-length in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  -- G(d ‖ k)
+  let B1 : known.borrow-index.new ≡ d ++ drop 32 (replicate 193 0) =
+    lend0 (replicate 193 0) known.borrow-index.new known.index.result.new d 32 known.index.ensures.value.1 known.copy_from_slice.ensures.value in
+  let msg : known.index-2.result.now ≡ d ++ [ n ] =
+    known.index-2.ensures.value ∙ ap (λ l. take 33 (set l 32 n)) B1
+      ∙ d-k d (drop 32 (replicate 193 0)) n ld (omega (length-drop {A = ℕ} 32 (replicate 193 0), length-replicate {A = ℕ} 193 0)) in
+  let hsh = sha3_512 (d ++ [ n ]) in
+  let hv : known.borrow-sha3_512.new ≡ hsh = known.sha3_512.ensures.value ∙ ap sha3_512 msg in
+  let ρ = take 32 hsh in
+  let ρv : known.borrow-copy_from_slice.new ≡ ρ = known.copy_from_slice-2.ensures.value ∙ known.index-3.ensures.value ∙ ap (take 32) hv in
+  let σ = take 32 (drop 32 hsh) in
+  let σv : known.index-sigma.result.now ≡ σ = known.index-sigma.ensures.value ∙ ap (λ h. drop 32 (take 64 h)) hv ∙ drop-take 32 64 hsh in
+  -- Â
+  let A0 = key.a_transpose in
+  let nn = n * n in
+  let lnn : nn ≤ 16 = mul-le-mul vp.1 vp.1 in
+  let lA4 : length known.index-4.result.old ≡ nn =
+    ap length known.index-4.ensures.value.0 ∙ length-take_of_le nn A0 (omega (lnn, known.ranges.pk_mlkem_key-a_transpose-length)) in
+  let Ahat : matrix n known.borrow.new ≡ SampleMatrix n ρ = known.key_expand_public_matrix_from_public_seed.ensures.value ∙ ap (SampleMatrix n) ρv in
+  let BA : known.borrow-index-2.new ≡ known.borrow.new ++ drop nn A0 =
+    lend0 A0 known.borrow-index-2.new known.index-4.result.new known.borrow.new nn known.index-4.ensures.value.1 known.end-value in
+  let A11 : known.index-11.result.now ≡ known.borrow.new =
+    known.index-11.ensures.value ∙ ap (take nn) BA ∙ front0 known.borrow.new (drop nn A0) nn (known.borrow.length ∙ lA4) in
+  -- ŝ and ê
+  let S0 = key.s in
+  let T0 = key.t in
+  let ln : (l : List PolyElementValue) → length l ≡ 4 → length (take n l) ≡ n = λ l h. length-take_of_le n l (omega (h, vp.1)) in
+  let l5 : length known.index-5.result.old ≡ n = ap length known.index-5.ensures.value.0 ∙ ln S0 known.ranges.pk_mlkem_key-s-length in
+  let l6 : length known.index-6.result.old ≡ n = ap length known.index-6.ensures.value.0 ∙ ln T0 known.ranges.pk_mlkem_key-t-length in
+  let sN = SampleVector n e1 σ 0 in
+  let eN = SampleVector n e1 σ sN.1 in
+  let nx1 : sN.1 ≡ n = SampleVector-next n e1 σ 0 ∙ omega in
+  let sv : polys known.borrow-2.new ≡ sN.0 = known.sample_vector_cbd.ensures.value ∙ ap₂ (λ m s. (SampleVector m e1 s 0).0) l5 σv in
+  let evv : polys known.borrow-3.new ≡ eN.0 =
+    known.sample_vector_cbd-2.ensures.value ∙ ap₂ (λ m s. (SampleVector m e1 s n).0) l6 σv ∙ ap (λ x. (SampleVector n e1 σ x).0) (sym nx1) in
+  let BS3 : known.borrow-index-3.new ≡ known.borrow-2.new ++ drop n S0 =
+    lend0 S0 known.borrow-index-3.new known.index-5.result.new known.borrow-2.new n known.index-5.ensures.value.1 known.end-value-2 in
+  let BT4 : known.borrow-index-4.new ≡ known.borrow-3.new ++ drop n T0 =
+    lend0 T0 known.borrow-index-4.new known.index-6.result.new known.borrow-3.new n known.index-6.ensures.value.1 known.end-value-3 in
+  let lb2 : length known.borrow-2.new ≡ n = known.borrow-2.length ∙ l5 in
+  let lb3 : length known.borrow-3.new ≡ n = known.borrow-3.length ∙ l6 in
+  let i7 : known.index-7.result.old ≡ known.borrow-2.new = known.index-7.ensures.value.0 ∙ ap (take n) BS3 ∙ front0 known.borrow-2.new (drop n S0) n lb2 in
+  let i8 : known.index-8.result.old ≡ known.borrow-3.new = known.index-8.ensures.value.0 ∙ ap (take n) BT4 ∙ front0 known.borrow-3.new (drop n T0) n lb3 in
+  let shat = vec_NTT sN.0 in
+  let ehat = vec_NTT eN.0 in
+  let s4 : polys known.borrow-4.new ≡ shat = known.vector_ntt.ensures.value ∙ ap (λ l. vec_NTT (polys l)) i7 ∙ ap vec_NTT sv in
+  let e5 : polys known.borrow-5.new ≡ ehat = known.vector_ntt-2.ensures.value ∙ ap (λ l. vec_NTT (polys l)) i8 ∙ ap vec_NTT evv in
+  let lb4 : length known.borrow-4.new ≡ n = known.borrow-4.length ∙ ap length i7 ∙ lb2 in
+  let lb5 : length known.borrow-5.new ≡ n = known.borrow-5.length ∙ ap length i8 ∙ lb3 in
+  let BS5 : known.borrow-index-5.new ≡ known.borrow-4.new ++ drop n known.borrow-index-3.new =
+    lend0 known.borrow-index-3.new known.borrow-index-5.new known.index-7.result.new known.borrow-4.new n known.index-7.ensures.value.1 known.end-value-4 in
+  let BT6 : known.borrow-index-6.new ≡ known.borrow-5.new ++ drop n known.borrow-index-4.new =
+    lend0 known.borrow-index-4.new known.borrow-index-6.new known.index-8.result.new known.borrow-5.new n known.index-8.ensures.value.1 known.end-value-5 in
+  -- ŝ · R, then t̂ = ê + (Â ∘ (ŝ · R)) · R⁻¹
+  let i9 : known.index-9.result.now ≡ known.borrow-4.new = known.index-9.ensures.value ∙ ap (take n) BS5 ∙ front0 known.borrow-4.new (drop n known.borrow-index-3.new) n lb4 in
+  let V0 = known.args.p_comp_temps.old.max_size_vector0 in
+  let l10 : length known.index-10.result.old ≡ n = ap length known.index-10.ensures.value.0 ∙ ln V0 known.ranges.p_comp_temps-max_size_vector0-length in
+  let r6 : polys known.borrow-6.new ≡ map (λ f. poly_scalar_mul f 65536) shat =
+    known.vector_mul_r.ensures.value ∙ ap (λ l. map (λ f. poly_scalar_mul f 65536) (polys l)) i9 ∙ ap (map (λ f. poly_scalar_mul f 65536)) s4 in
+  let BV7 : known.borrow-index-7.new ≡ known.borrow-6.new ++ drop n V0 =
+    lend0 V0 known.borrow-index-7.new known.index-10.result.new known.borrow-6.new n known.index-10.ensures.value.1 known.end-value-6 in
+  let i12 : known.index-12.result.now ≡ known.borrow-6.new =
+    known.index-12.ensures.value ∙ ap (take n) BV7 ∙ front0 known.borrow-6.new (drop n V0) n (known.borrow-6.length ∙ l10) in
+  let i13 : known.index-13.result.old ≡ known.borrow-5.new = known.index-13.ensures.value.0 ∙ ap (take n) BT6 ∙ front0 known.borrow-5.new (drop n known.borrow-index-4.new) n lb5 in
+  let Ah = SampleMatrix n ρ in
+  let that = vec_add n (MulVectorNTT n Ah shat) ehat in
+  let t7 : polys known.borrow-7.new ≡ that =
+    known.matrix_vector_mont_mul_and_add.ensures.value
+      ∙ ap₃-mv n (polys known.index-13.result.old) ehat (matrix n known.index-11.result.now) Ah
+          (polys known.index-12.result.now) (map (λ f. poly_scalar_mul f 65536) shat)
+          (ap polys i13 ∙ e5) (ap (matrix n) A11 ∙ Ahat) (ap polys i12 ∙ r6)
+      ∙ ap (vec_add n ehat) (MulVectorNTT-unscale n Ah shat)
+      ∙ vec_add-comm n ehat (MulVectorNTT n Ah shat) in
+  let lb7 : length known.borrow-7.new ≡ n = known.borrow-7.length ∙ ap length i13 ∙ lb5 in
+  let BT8 : known.borrow-index-8.new ≡ known.borrow-7.new ++ drop n known.borrow-index-6.new =
+    lend0 known.borrow-index-6.new known.borrow-index-8.new known.index-13.result.new known.borrow-7.new n known.index-13.ensures.value.1 known.end-value-7 in
+  let i15 : known.index-15.result.now ≡ known.borrow-7.new =
+    known.index-15.ensures.value ∙ ap (take n) BT8 ∙ front0 known.borrow-7.new (drop n known.borrow-index-6.new) n lb7 in
+  -- ekPKE's encoding of t̂, and H(ek)
+  let E0 = key.encoded_t in
+  let l16 : length known.index-16.result.old ≡ cb =
+    ap length known.index-16.ensures.value.0 ∙ length-take_of_le cb E0 (omega (ecb, vp.1, known.ranges.pk_mlkem_key-encoded_t-length)) in
+  let enc9 : known.borrow-9.new ≡ vec_ByteEncode 12 that =
+    known.vector_compress_and_encode.ensures.uncompressed refl ∙ ap (λ l. vec_ByteEncode 12 (polys l)) i15 ∙ ap (vec_ByteEncode 12) t7 in
+  let BE10 : known.borrow-index-10.new ≡ known.borrow-9.new ++ drop cb E0 =
+    lend0 E0 known.borrow-index-10.new known.index-16.result.new known.borrow-9.new cb known.index-16.ensures.value.1 known.end-value-9 in
+  let tk : take cb known.borrow-index-10.new ≡ known.borrow-9.new = ap (take cb) BE10 ∙ front0 known.borrow-9.new (drop cb E0) cb (known.borrow-9.length ∙ l16) in
+  let ekp = vec_ByteEncode 12 that ++ ρ in
+  let hk : known.borrow-hash_h-2.new ≡ H ekp =
+    known.hash_h.ensures.value ∙ ap₂ (λ a c. H (a ++ c)) (known.index-17.ensures.value ∙ tk ∙ enc9) ρv in
+  let keys = keygen-eq P d n e1 pm.0 pm.1 in
+  let ekv : take (384 * n) known.borrow-index-10.new ++ known.borrow-copy_from_slice.new ≡ ekp =
+    ap₂ (λ a c. a ++ c) (ap (λ m. take m known.borrow-index-10.new) (sym ecb) ∙ tk ∙ enc9) ρv in
+  let sTake : take n known.borrow-index-5.new ≡ known.borrow-4.new =
+    ap (take n) BS5 ∙ front0 known.borrow-4.new (drop n known.borrow-index-3.new) n lb4 in
+  subst (λ x. generated x d key.private_random) (sym ek)
+    ( ekv ∙ sym (ap (λ p. p.0) keys)
+    , ap (λ l. vec_ByteEncode 12 (polys l)) sTake ∙ ap (vec_ByteEncode 12) s4 ∙ sym (ap (λ p. p.1) keys)
+    , hk ∙ ap H (sym (ap (λ p. p.0) keys))
+    , refl
+    )

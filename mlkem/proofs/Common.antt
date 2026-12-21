@@ -19,6 +19,23 @@ from Rattle.mlkem.crate.proofs.Lemmas use all_zero-of-zero_below
 from Rattle.mlkem.crate.needs use
     common-wipe_slice-returns-goal, common-wipe_slice_u16-returns-goal, common-wipe_slice_u32-returns-goal
 
+from native.Bits use bit_and-two-pow-sub-one, bit_or-lt-two-pow, bit_xor-lt-two-pow, bit_xor_cancel_left,
+    bit_xor_self, bit_xor-zero, bit_and-zero, eq_of_test_bit-eq_of_lt, test_bit, test_bit-bit_or, zero-test_bit,
+    zero-bit_or, bit_xor_comm
+from native.Nat use mod-eq_of_lt
+from native.List use
+    ext_get_or, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take,
+    length-append, length-drop, length-set, length-take, length-take_of_le, take_left, drop_left, take_of_length-le
+from std.Path use ap₂
+from Rattle.mlkem.crate.proofs.Encoding use get_or-of-at
+from Rattle.mlkem.crate.needs use
+    common-const_time_slices_equal_impl-loop-i-preserved-goal, common-const_time_slices_equal_impl-returns-goal,
+    common-const_time_slice_copy_impl-loop-i-preserved-goal, common-const_time_slice_copy_impl-returns-goal
+from RattleIntegers.Integer use floor_div, modulo, difference, negsuc
+from RattleLanguage.Target use address_space
+from native.Bool use eqb-eq-true_iff
+from Rattle.core.specs.Numbers.Int use signed, unsigned
+
 pub common-wipe_slice-returns {𝓁} : common-wipe_slice-returns-goal {𝓁}
 common-wipe_slice-returns known =
   rw known.end-pb_dst (all_zero-of-zero_below known.loop-i.pb_dst known.loop-i.i known.loop-i.invariant.1
@@ -33,3 +50,172 @@ pub common-wipe_slice_u32-returns {𝓁} : common-wipe_slice_u32-returns-goal {�
 common-wipe_slice_u32-returns known =
   rw known.end-pb_dst (all_zero-of-zero_below known.loop-i.pb_dst known.loop-i.i known.loop-i.invariant.1
     (omega (known.len.ensures.value, known.loop-i-test.is)))
+
+-- ── The constant-time comparison and copy ──────────────────────────────────────────────
+
+-- A byte-sized bit_or is zero exactly when both are.
+or-zero : (x y : ℕ) → x < 256 → y < 256 → bit_or x y ≡ 0 → (x ≡ 0) × (y ≡ 0)
+or-zero x y hx hy h =
+  let bits : (j : ℕ) → j < 8 → (test_bit x j ≡ false) × (test_bit y j ≡ false) =
+    λ j hj.
+      let t : (test_bit x j || test_bit y j) ≡ false = sym (test_bit-bit_or x y j) ∙ ap (λ v. test_bit v j) h ∙ zero-test_bit j in
+      grind_qf only (t) in
+  ( eq_of_test_bit-eq_of_lt 8 x 0 hx (omega) (λ j hj. (bits j hj).0 ∙ sym (zero-test_bit j))
+  , eq_of_test_bit-eq_of_lt 8 y 0 hy (omega) (λ j hj. (bits j hj).1 ∙ sym (zero-test_bit j)) )
+
+xor-zero : (x y : ℕ) → bit_xor x y ≡ 0 → x ≡ y
+xor-zero x y h = sym (sym (bit_xor_cancel_left x y) ∙ ap (bit_xor x) h ∙ bit_xor-zero x)
+
+-- Two lists with prefixes of one length are equal exactly when the prefixes and the rests are.
+snoc-eq : (s t : List ℕ) (x y : ℕ) → length s ≡ length t → s ++ [ x ] ≡ t ++ [ y ] → (s ≡ t) × (x ≡ y)
+snoc-eq s t x y l e =
+  let p1 : s ≡ t = sym (take_left s [ x ]) ∙ ap (take (length s)) e ∙ ap (λ k. take k (t ++ [ y ])) l ∙ take_left t [ y ] in
+  let p2 : [ x ] ≡ [ y ] = sym (drop_left s [ x ]) ∙ ap (drop (length s)) e ∙ ap (λ k. drop k (t ++ [ y ])) l ∙ drop_left t [ y ] in
+  (p1, grind_qf only (p2))
+
+pub common-const_time_slices_equal_impl-loop-i-preserved {𝓁} : common-const_time_slices_equal_impl-loop-i-preserved-goal {𝓁}
+common-const_time_slices_equal_impl-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let va = known.element-a.value in
+  let vb = known.element-b.value in
+  let ba : va < 256 = known.ranges-ai.ai in
+  let bb : vb < 256 = known.ranges-bi.bi in
+  let ta : take (i + 1) a ≡ take i a ++ [ va ] = take_next a i known.element-a.is in
+  let tb : take (i + 1) b ≡ take i b ++ [ vb ] = take_next b i known.element-b.is in
+  let li : length (take i a) ≡ length (take i b) =
+    length-take_of_le i a (omega (known.loop-i-test.is, known.len-len.ensures.value))
+      ∙ sym (length-take_of_le i b (omega (known.loop-i-test.is, known.len-len.ensures.value, known.requires))) in
+  let xb : bit_xor va vb < 256 = bit_xor-lt-two-pow 8 va vb ba bb in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-len.range)) in
+  rw next
+    ( known.diff.range
+    , ( λ z.
+          let both = or-zero known.loop-i.diff (bit_xor va vb) inv.0 xb (sym known.diff.is ∙ z) in
+          ta ∙ ap₂ (λ l x. l ++ [ x ]) (inv.1.0 both.0) (xor-zero va vb both.1) ∙ sym tb
+      , λ e.
+          let parts = snoc-eq (take i a) (take i b) va vb li (sym ta ∙ e ∙ tb) in
+          known.diff.is ∙ ap₂ (λ d x. bit_or d (bit_xor va x)) (inv.1.1 parts.0) (sym parts.1)
+            ∙ ap (bit_or 0) (bit_xor_self va) ∙ zero-bit_or 0
+      )
+    )
+
+pub common-const_time_slices_equal_impl-returns {𝓁} : common-const_time_slices_equal_impl-returns-goal {𝓁}
+common-const_time_slices_equal_impl-returns known =
+  let inv = known.loop-i.invariant in
+  let n = known.len-len.result in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between) in
+  let la : length known.args.a.now ≡ n = sym known.len-len.ensures.value in
+  let lb : length known.args.b.now ≡ n = sym known.requires ∙ la in
+  let ta : take known.loop-i.i known.args.a.now ≡ known.args.a.now = take_of_length-le known.args.a.now (omega (la, all_i)) in
+  let tb : take known.loop-i.i known.args.b.now ≡ known.args.b.now = take_of_length-le known.args.b.now (omega (lb, all_i)) in
+  ( λ t. sym ta ∙ inv.1.0 ((eqb-eq-true_iff known.loop-i.diff 0).0 t) ∙ tb
+  , λ e. (eqb-eq-true_iff known.loop-i.diff 0).1 (inv.1.1 (ta ∙ e ∙ sym tb))
+  )
+
+-- The copy's mask: 0xff where i < copy_size, and 0 elsewhere.
+mask-is : (i cs x u : ℕ) (y : ℤ) → cs < 2 ^ 31 → i < 2 ^ 31
+  → x ≡ (i + 2 ^ 32 - cs) % 2 ^ 32 → y ≡ signed 32 x → u ≡ unsigned 32 (floor_div y (2 ^ 31))
+  → bit_and u 255 ≡ cond (ltb i cs) 255 0
+mask-is i cs x u y hc hi ex ey eu =
+  let cases : (i < cs) ⊎ (cs ≤ i) = omega in
+  elim cases [
+    inl lt ↦
+      let x' : x ≡ i + 2 ^ 32 - cs = ex ∙ omega lt in
+      let s1 : ltb x (2 ^ 31) ≡ false = grind (x', lt, hc) in
+      let s2 : leb (2 ^ 32) x ≡ false = grind (x', lt, hc) in
+      let s3 : (2 ^ 32 - suc x) / 2 ^ 31 ≡ 0 = omega (x', lt, hc) in
+      let yv : y ≡ negsuc (2 ^ 32 - suc x) = ey ∙ rw (s1, s2) refl in
+      let uv : u ≡ 2 ^ 32 - 1 = eu ∙ ap (λ z. unsigned 32 (floor_div z (2 ^ 31))) yv ∙ ap (λ m. unsigned 32 (negsuc m)) s3 in
+      let c : ltb i cs ≡ true = grind lt in
+      ap (λ v. bit_and v 255) uv ∙ rw c refl
+  | inr ge ↦
+      let x' : x ≡ i - cs = ex ∙ omega (ge, hi) in
+      let s1 : ltb x (2 ^ 31) ≡ true = grind (x', ge, hi) in
+      let yv : y ≡ pos x = ey ∙ rw s1 refl in
+      let uv : u ≡ 0 = eu ∙ ap (λ z. unsigned 32 (floor_div z (2 ^ 31))) yv ∙ omega (x', ge, hi) in
+      let c : ltb i cs ≡ false = grind ge in
+      ap (λ v. bit_and v 255) uv ∙ rw c refl
+  ]
+
+-- One byte of the copy: a's where the mask is 0xff, b's where it is 0.
+copy-byte : (va vb m : ℕ) → va < 256 → vb < 256 → (m ≡ 255) ⊎ (m ≡ 0)
+  → bit_xor vb (bit_and (bit_xor va vb) m) ≡ cond (eqb m 255) va vb
+copy-byte va vb m ha hb h = elim h [
+    inl e ↦
+      let x : bit_and (bit_xor va vb) 255 ≡ bit_xor va vb =
+        bit_and-two-pow-sub-one 8 (bit_xor va vb) ∙ mod-eq_of_lt (bit_xor-lt-two-pow 8 va vb ha hb) in
+      rw e (ap (bit_xor vb) x ∙ ap (bit_xor vb) (bit_xor_comm va vb) ∙ bit_xor_cancel_left vb va)
+  | inr e ↦ rw e (ap (bit_xor vb) (bit_and-zero (bit_xor va vb)) ∙ bit_xor-zero vb)
+  ]
+
+pub common-const_time_slice_copy_impl-loop-i-preserved {𝓁} : common-const_time_slice_copy_impl-loop-i-preserved-goal {𝓁}
+common-const_time_slice_copy_impl-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let cs = known.args.copy_size in
+  let a = known.args.a.now in
+  let b0 = known.args.b.old in
+  let cur = known.loop-i.b in
+  let va = known.element-a.value in
+  let vb = known.element-b.value in
+  let gva : get_or a i 0 ≡ va = get_or-of-at a i va known.element-a.is in
+  let gvb : get_or cur i 0 ≡ vb = get_or-of-at cur i vb known.element-b.is in
+  let lt : i < length cur = omega (known.loop-i-test.is, known.len-len.ensures.value, known.requires.unnamed-1, known.loop-i.b-keeps_length) in
+  let mk : known.mask.result ≡ cond (ltb i cs) 255 0 =
+    known.mask.is ∙ mask-is i cs known.wrapping_sub.result known.cast_unsigned.result known.cast_signed.result
+      (omega (known.requires.unnamed-3, known.requires.unnamed-2))
+      (omega (known.loop-i-test.is, known.requires.unnamed-2, known.len-len.ensures.value))
+      known.wrapping_sub.ensures.value known.cast_signed.ensures.value known.cast_unsigned.ensures.value in
+  let byte : known.bi.result ≡ cond (ltb i cs) va (get_or b0 i 0) =
+    let mc : (known.mask.result ≡ 255) ⊎ (known.mask.result ≡ 0) =
+      elim (ltb i cs) as (λ t. known.mask.result ≡ cond t 255 0 → (known.mask.result ≡ 255) ⊎ (known.mask.result ≡ 0))
+        [ true ↦ λ q. inl q | false ↦ λ q. inr q ] mk in
+    known.bi.is ∙ copy-byte va vb known.mask.result known.ranges-ai.ai known.ranges-bi.bi mc
+      ∙ grind_qf (mk, sym gvb ∙ inv.2 i (omega)) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len-len.range)) in
+  rw next
+    ( length-set cur i known.bi.result ∙ inv.0
+    , λ k hk.
+        let cases : (k < i) ⊎ (k ≡ i) = omega hk in
+        elim cases [
+          inl b ↦ get_or-set-ne cur i k known.bi.result 0 (λ q. absurd (omega (q, b))) ∙ inv.1 k b
+        | inr e ↦ ap (λ x. get_or (set cur i known.bi.result) x 0) e ∙ get_or-set_same cur i known.bi.result 0 lt ∙ byte
+            ∙ ap (λ v. cond (ltb i cs) v (get_or b0 i 0)) (sym gva)
+            ∙ ap (λ x. cond (ltb x cs) (get_or a x 0) (get_or b0 x 0)) (sym e)
+        ]
+    , λ k hk. get_or-set-ne cur i k known.bi.result 0 (λ q. absurd (omega (q, hk))) ∙ inv.2 k (omega hk)
+    )
+
+pub common-const_time_slice_copy_impl-returns {𝓁} : common-const_time_slice_copy_impl-returns-goal {𝓁}
+common-const_time_slice_copy_impl-returns known =
+  let inv = known.loop-i.invariant in
+  let cs = known.args.copy_size in
+  let a = known.args.a.now in
+  let b0 = known.args.b.old in
+  let cur = known.loop-i.b in
+  let n = length b0 in
+  let la : length a ≡ n = known.requires.unnamed-1 in
+  let all_i : n ≤ known.loop-i.i = omega (known.loop-i-test.is, known.len-len.ensures.value, la) in
+  let lR : length (take cs a ++ drop cs b0) ≡ n =
+    length-append (take cs a) (drop cs b0) ∙ ap₂ (λ x y. x + y) (length-take_of_le cs a (omega known.requires.unnamed-3)) (length-drop cs b0)
+      ∙ omega (known.requires.unnamed-3, la) in
+  known.end-b ∙ ext_get_or 0 cur (take cs a ++ drop cs b0) (inv.0 ∙ sym lR) (λ k hk.
+    let kn : k < n = omega (hk, inv.0) in
+    let cases : (k < cs) ⊎ (cs ≤ k) = omega in
+    inv.1 k (omega (kn, all_i)) ∙ elim cases [
+      inl c ↦
+        let t : ltb k cs ≡ true = grind c in
+        rw t (sym (get_or-append (take cs a) (drop cs b0) 0 k (omega (c, length-take_of_le cs a (omega known.requires.unnamed-3)))
+          ∙ get_or-take cs a k 0 c))
+    | inr c ↦
+        let t : ltb k cs ≡ false = grind c in
+        let lt : length (take cs a) ≡ cs = length-take_of_le cs a (omega known.requires.unnamed-3) in
+        rw t (sym (get_or-append_right (take cs a) (drop cs b0) 0 k (omega (c, lt))
+          ∙ ap (λ x. get_or (drop cs b0) x 0) (let e : k - length (take cs a) ≡ k - cs = ap (λ x. k - x) lt in e)
+          ∙ get_or-drop cs b0 (k - cs) 0 ∙ ap (λ x. get_or b0 x 0) (let e : cs + (k - cs) ≡ k = omega c in e)))
+    ])

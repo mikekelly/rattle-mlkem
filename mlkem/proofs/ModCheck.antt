@@ -32,7 +32,7 @@ from Rattle.mlkem.crate.proofs.VectorCodec use map-of_fn
 
 -- ── Byte arrays that bytes_eq accepts ───────────────────────────────────────────────────
 
-and-true : (p r : Bool) → (p && r) ≡ true → (p ≡ true) × (r ≡ true)
+pub and-true : (p r : Bool) → (p && r) ≡ true → (p ≡ true) × (r ≡ true)
 and-true true r h = (refl, h)
 and-true false r h = absurd (grind_qf only (h))
 

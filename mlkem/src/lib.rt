@@ -1,6 +1,6 @@
 // Ported from SymCrypt, SymCRust/src/mlkem/mlkem.rs (feature/verifiedcrypto, c2e575a).
 // Copyright (c) Microsoft Corporation. Licensed under the MIT license.
-// Modified for Rattle, 2026-12-20: see docs/PORTING.md.
+// Modified for Rattle, 2026-12-20 and 2026-12-21: see docs/PORTING.md.
 
 //
 // mlkem.rs     High level ML-KEM functionality
@@ -29,6 +29,9 @@ use common::*;
 use hash::*;
 use key::*;
 use ntt::*;
+
+ghost { use Rattle.fips203.specs.Fips203 as fips };
+ghost { use Rattle.fips202.specs.Fips202 as fips202 };
 
 const fn sizeof_encoded_uncompressed_vector(_n_rows: usize) -> usize
     requires { _n_rows ≤ 4 }
@@ -64,60 +67,97 @@ pub const CIPHERTEXT_SIZE_MLKEM1024: usize = 1568;
 //  -   The below formats apply **only to external formats**: When somebody is
 //      importing a key (from test vectors, for example) or exporting a key.
 //      The internal format of the keys is not visible to the caller.
+//
+// Note (Rattle): the functions below are SymCrypt's, with their steps gathered into helpers
+// where that lets each step carry a contract against the FIPS 203 twin (`fips`): G, H, J, the
+// PRF and the XOF are hash.rt's wrappers, and the sampling loops are `sample_vector_cbd` and
+// `add_sampled_vector_cbd`. K-PKE.Encrypt and K-PKE.Decrypt are `k_pke_encrypt` and
+// `k_pke_decrypt`; K-PKE.KeyGen is `key_expand_from_private_seed`. The operations, their order
+// and the hash inputs are SymCrypt's (see docs/PORTING.md).
 
+/// Â[i][j] = SampleNTT(ρ ‖ j ‖ i) into `a[i * n_rows + j]`: FIPS 203 Algorithm 13, steps 3 to 7
+/// (and Algorithm 14, steps 4 to 8). The caller transposes it into the key's Âᵀ.
 fn key_expand_public_matrix_from_public_seed(
-    pk_mlkem_key: &mut Key,
-    p_comp_temps: &mut InternalComputationTemporaries,
+    public_seed: &[u8; 32],
+    n_rows: u8,
+    a: &mut [PolyElement],
+    p_shake_state_work: &mut MlKemHashState,
 )
-    ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
+    requires { (2 ≤ n_rows) × (n_rows ≤ 4) × (length a.old ≡ n_rows * n_rows) }
+    ensures { specs.matrix n_rows a.new ≡ fips.SampleMatrix n_rows public_seed.now }
 {
-    let mut coordinates = [0u8; 2];
-
     // SymCrypt absorbs the public seed into hash_state0 once, and clones it into hash_state1
     // for each entry of the matrix. rattle-sha3's KeccakState can't be cloned, so each entry
-    // starts hash_state1 afresh and absorbs the public seed again (see docs/PORTING.md).
-    let p_shake_state_work = &mut p_comp_temps.hash_state1;
-    let n_rows = pk_mlkem_key.params.n_rows;
-
+    // starts the state afresh and absorbs the public seed again (see docs/PORTING.md).
     for i in 0u8..n_rows {
-        coordinates[1] = i;
         for j in 0u8..n_rows {
-            coordinates[0] = j;
-            // *p_shake_state_work = p_shake_state_base.clone();
-            p_shake_state_work.set_alg(MlKemHashAlg::Shake128);
-            p_shake_state_work.init();
-            p_shake_state_work.append(&pk_mlkem_key.public_seed);
-            p_shake_state_work.append(&coordinates);
-
-            poly_element_sample_ntt_from_shake128(p_shake_state_work, &mut pk_mlkem_key.a_transpose[(i*n_rows+j) as usize]);
+            xof_absorb(p_shake_state_work, public_seed, j, i);
+            poly_element_sample_ntt_from_shake128(p_shake_state_work, &mut a[(i * n_rows + j) as usize]);
         }
     }
 
     // no need to wipe; everything computed here is always public
 }
 
-fn key_compute_encapsulation_key_hash(
-    pk_mlkem_key: &mut Key,
-    p_comp_temps: &mut InternalComputationTemporaries,
+/// v[i] = SamplePolyCBD_η(PRF_η(s, n0 + i)) for each i below the length of v: FIPS 203
+/// Algorithm 13, steps 8 to 15, and Algorithm 14, steps 9 to 12 (the twin's SampleVector).
+fn sample_vector_cbd(
+    s: &[u8],
+    n0: u8,
+    eta: u8,
+    cbd_sample_buffer: &mut [u8; 3 * 64 + 1],
+    pv: &mut [PolyElement],
+    p_state: &mut MlKemHashState,
 )
-    ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
+    requires { (eta ≡ 2) × (0 < length pv.old) × (length pv.old ≤ 4) × (n0 ≤ 4) }
+    ensures { specs.polys pv.new ≡ (fips.SampleVector (length pv.old) eta s.now n0).0 }
 {
-    let p_state = &mut p_comp_temps.hash_state0;
-    let cb_encoded_vector = sizeof_encoded_uncompressed_vector(pk_mlkem_key.params.n_rows as usize);
-
-    p_state.set_alg(MlKemHashAlg::Sha3_256);
-    p_state.init();
-    p_state.append(&pk_mlkem_key.encoded_t[0..cb_encoded_vector]);
-    p_state.append(&pk_mlkem_key.public_seed);
-    p_state.result(&mut pk_mlkem_key.encaps_key_hash);
+    // SymCrypt clones a state that has absorbed s for each call; here each absorbs s again.
+    for i in 0usize..pv.len() {
+        prf(p_state, s, n0 + i as u8, &mut cbd_sample_buffer[0..64 * (eta as usize)]);
+        poly_element_sample_cbd_from_bytes(cbd_sample_buffer, eta as u32, &mut pv[i]);
+    }
 }
 
+/// v[i] = v[i] + SamplePolyCBD_η(PRF_η(s, n0 + i)) for each i below the length of v: FIPS 203
+/// Algorithm 14, steps 13 to 16 (e₁), and the addition of e₁ in step 19. The polynomials are
+/// sampled into `pe_tmp` and added one at a time, to save memory.
+fn add_sampled_vector_cbd(
+    s: &[u8],
+    n0: u8,
+    eta: u8,
+    cbd_sample_buffer: &mut [u8; 3 * 64 + 1],
+    pe_tmp: &mut PolyElement,
+    pv: &mut [PolyElement],
+    p_state: &mut MlKemHashState,
+)
+    requires { (eta ≡ 2) × (0 < length pv.old) × (length pv.old ≤ 4) × (n0 ≤ 4) }
+    ensures {
+        specs.polys pv.new
+            ≡ fips.vec_add (length pv.old) (specs.polys pv.old) (fips.SampleVector (length pv.old) eta s.now n0).0
+    }
+{
+    for i in 0usize..pv.len() {
+        prf(p_state, s, n0 + i as u8, &mut cbd_sample_buffer[0..64 * (eta as usize)]);
+        poly_element_sample_cbd_from_bytes(cbd_sample_buffer, eta as u32, pe_tmp);
+        poly_element_add_in_place(pe_tmp, &mut pv[i]);
+    }
+}
+
+/// K-PKE.KeyGen(d) (FIPS 203 Algorithm 13) into the key, from its private seed d, and H(ek):
+/// ρ, Âᵀ, ŝ, t̂, ekPKE's encoding of t̂, and H(ek).
 fn key_expand_from_private_seed(
     pk_mlkem_key: &mut Key,
     p_comp_temps: &mut InternalComputationTemporaries,
 )
     requires { pk_mlkem_key.old.has_private_seed ≡ true }
-    ensures frame { (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key) }
+    ensures frame {
+        (pk_mlkem_key.new.params ≡ pk_mlkem_key.old.params) × (pk_mlkem_key.new.has_private_key ≡ pk_mlkem_key.old.has_private_key)
+      × (pk_mlkem_key.new.private_random ≡ pk_mlkem_key.old.private_random)
+    }
+    ensures generated {
+        specs.generated pk_mlkem_key.new pk_mlkem_key.old.private_seed pk_mlkem_key.old.private_random
+    }
 {
     let mut private_seed_hash = [0u8; 64]; // Sha3_512::RESULT_SIZE
     let mut cbd_sample_buffer = [0u8; 3 * 64 + 1];
@@ -131,69 +171,43 @@ fn key_expand_from_private_seed(
 
     // (rho || sigma) = G(d || k)
     // use cbd_sample_buffer to concatenate the private seed and encoding of n_rows
-    cbd_sample_buffer[0..pk_mlkem_key.private_seed.len()]
-        .copy_from_slice(&pk_mlkem_key.private_seed);
-    cbd_sample_buffer[pk_mlkem_key.private_seed.len() /* == 32 */] = n_rows;
-    sha3::sha3_512(
-        &cbd_sample_buffer[0..pk_mlkem_key.private_seed.len() + 1],
-        &mut private_seed_hash,
-    );
+    cbd_sample_buffer[0..32].copy_from_slice(&pk_mlkem_key.private_seed);
+    cbd_sample_buffer[32] = n_rows;
+    sha3::sha3_512(&cbd_sample_buffer[0..33], &mut private_seed_hash);
 
     // copy public seed
-    let pk_len = pk_mlkem_key.public_seed.len();
-    pk_mlkem_key
-        .public_seed
-        .copy_from_slice(&private_seed_hash[0..pk_len]);
+    pk_mlkem_key.public_seed.copy_from_slice(&private_seed_hash[0..32]);
 
     // generate A from public seed
-    key_expand_public_matrix_from_public_seed(pk_mlkem_key, p_comp_temps);
+    key_expand_public_matrix_from_public_seed(
+        &pk_mlkem_key.public_seed,
+        n_rows,
+        &mut pk_mlkem_key.a_transpose[0..(n_rows as usize) * (n_rows as usize)],
+        &mut p_comp_temps.hash_state1,
+    );
 
     // SymCrypt initializes p_shake_stateBase (hash_state0) with sigma, and clones it for each
     // PRF call below; here each call absorbs sigma again (see docs/PORTING.md).
-    let sigma = &private_seed_hash[pk_len..pk_len + 32];
+    let sigma = &private_seed_hash[32..64];
 
     // Expand s in place
-    for i in 0u8..n_rows {
-        cbd_sample_buffer[0] = i;
-        // p_comp_temps.hash_state1 = p_comp_temps.hash_state0.clone();
-        p_comp_temps.hash_state1.set_alg(MlKemHashAlg::Shake256);
-        p_comp_temps.hash_state1.init();
-        p_comp_temps.hash_state1.append(sigma);
-        p_comp_temps.hash_state1.append(&cbd_sample_buffer[0..1]);
-
-        p_comp_temps.hash_state1.extract(&mut cbd_sample_buffer[0..64usize*(n_eta1 as usize)], false);
-
-        poly_element_sample_cbd_from_bytes( &cbd_sample_buffer, n_eta1 as u32, &mut pk_mlkem_key.s[i as usize]);
-    }
+    sample_vector_cbd(sigma, 0, n_eta1, &mut cbd_sample_buffer, &mut pk_mlkem_key.s[0..n_rows as usize], &mut p_comp_temps.hash_state1);
     // Expand e in t, ready for multiply-add
-    for i in 0u8..n_rows {
-        cbd_sample_buffer[0] = n_rows+i;
-        // p_comp_temps.hash_state1 = p_comp_temps.hash_state0.clone();
-        p_comp_temps.hash_state1.set_alg(MlKemHashAlg::Shake256);
-        p_comp_temps.hash_state1.init();
-        p_comp_temps.hash_state1.append(sigma);
-        p_comp_temps.hash_state1.append(&cbd_sample_buffer[0..1]);
-
-        p_comp_temps.hash_state1.extract(&mut cbd_sample_buffer[0..64*(n_eta1 as usize)], false);
-
-        poly_element_sample_cbd_from_bytes( &cbd_sample_buffer, n_eta1 as u32, &mut pk_mlkem_key.t[i as usize]);
-    }
+    sample_vector_cbd(sigma, n_rows, n_eta1, &mut cbd_sample_buffer, &mut pk_mlkem_key.t[0..n_rows as usize], &mut p_comp_temps.hash_state1);
 
     // Perform NTT on s and e
     vector_ntt(&mut pk_mlkem_key.s[0..n_rows as usize]);
     vector_ntt(&mut pk_mlkem_key.t[0..n_rows as usize]);
 
     // pv_tmp = s .* R
-    let pv_tmp = &mut p_comp_temps.max_size_vector0[0..n_rows as usize];
-    vector_mul_r(&pk_mlkem_key.s[0..n_rows as usize], pv_tmp);
+    vector_mul_r(&pk_mlkem_key.s[0..n_rows as usize], &mut p_comp_temps.max_size_vector0[0..n_rows as usize]);
 
     // t = ((A o (s .* R)) ./ R) + e = A o s + e
-    let pa_tmp = &mut p_comp_temps.poly_element_accumulator;
     matrix_vector_mont_mul_and_add(
         &pk_mlkem_key.a_transpose[0..(n_rows as usize) * (n_rows as usize)],
         &p_comp_temps.max_size_vector0[0..n_rows as usize],
         &mut pk_mlkem_key.t[0..n_rows as usize],
-        pa_tmp,
+        &mut p_comp_temps.poly_element_accumulator,
         n_rows,
     );
 
@@ -204,7 +218,7 @@ fn key_expand_from_private_seed(
     vector_compress_and_encode(&pk_mlkem_key.t[0..n_rows as usize], 12, &mut pk_mlkem_key.encoded_t[0..cb_encoded_vector]);
 
     // precompute hash of encapsulation key blob
-    key_compute_encapsulation_key_hash(pk_mlkem_key, p_comp_temps);
+    hash_h(&mut p_comp_temps.hash_state0, &pk_mlkem_key.encoded_t[0..cb_encoded_vector], &pk_mlkem_key.public_seed, &mut pk_mlkem_key.encaps_key_hash);
 
     wipe_slice(&mut private_seed_hash);
     wipe_slice(&mut cbd_sample_buffer);
@@ -219,6 +233,18 @@ pub(crate) fn key_set_value(
     ensures seed {
         (format ≡ types.key-Format.PrivateSeed) → (length pb_src.now ≡ 64)
         → (result ≡ types.common-Error.NoError) × (pk_mlkem_key.new.has_private_key ≡ true)
+        × specs.generated pk_mlkem_key.new (take 32 pb_src.now) (drop 32 pb_src.now)
+    }
+    ensures encapsulation_key {
+        (format ≡ types.key-Format.EncapsulationKey) → (length pb_src.now ≡ 384 * pk_mlkem_key.old.params.n_rows + 32)
+        → ((result ≡ types.common-Error.NoError) ↔ (fips.Encaps_KeyCheck (specs.set_of pk_mlkem_key.old) pb_src.now ≡ true))
+        × (result ≡ types.common-Error.NoError → specs.ek_ready pk_mlkem_key.new pb_src.now)
+    }
+    ensures decapsulation_key {
+        (format ≡ types.key-Format.DecapsulationKey) → (length pb_src.now ≡ 2 * (384 * pk_mlkem_key.old.params.n_rows) + 3 * 32)
+        → ((result ≡ types.common-Error.NoError) ↔ (specs.dk_accepted (specs.set_of pk_mlkem_key.old) pb_src.now ≡ true))
+        × (result ≡ types.common-Error.NoError
+            → specs.dk_ready pk_mlkem_key.new pb_src.now × (pk_mlkem_key.new.has_private_key ≡ true))
     }
 {
     let mut pb_curr: usize = 0;
@@ -283,13 +309,18 @@ pub(crate) fn key_set_value(
                 .public_seed
                 .copy_from_slice(&pb_src[pb_curr..pb_curr + l]);
             pb_curr += pk_mlkem_key.public_seed.len();
-            key_expand_public_matrix_from_public_seed(pk_mlkem_key, &mut p_comp_temps);
+            key_expand_public_matrix_from_public_seed(
+                &pk_mlkem_key.public_seed,
+                n_rows,
+                &mut pk_mlkem_key.a_transpose[0..(n_rows as usize) * (n_rows as usize)],
+                &mut p_comp_temps.hash_state1,
+            );
 
             // transpose A
             matrix_transpose(&mut pk_mlkem_key.a_transpose[0..(n_rows as usize) * (n_rows as usize)], n_rows);
 
             // compute hash of encapsulation key blob
-            key_compute_encapsulation_key_hash(pk_mlkem_key, &mut p_comp_temps);
+            hash_h(&mut p_comp_temps.hash_state0, &pk_mlkem_key.encoded_t[0..cb_encoded_vector], &pk_mlkem_key.public_seed, &mut pk_mlkem_key.encaps_key_hash);
 
             // check hash of encapsulation key matches hash in the provided blob
             let l = pk_mlkem_key.encaps_key_hash.len();
@@ -337,13 +368,18 @@ pub(crate) fn key_set_value(
                 .public_seed
                 .copy_from_slice(&pb_src[pb_curr..pb_curr + l]);
             pb_curr += pk_mlkem_key.public_seed.len();
-            key_expand_public_matrix_from_public_seed(pk_mlkem_key, &mut p_comp_temps);
+            key_expand_public_matrix_from_public_seed(
+                &pk_mlkem_key.public_seed,
+                n_rows,
+                &mut pk_mlkem_key.a_transpose[0..(n_rows as usize) * (n_rows as usize)],
+                &mut p_comp_temps.hash_state1,
+            );
 
             // transpose A
             matrix_transpose(&mut pk_mlkem_key.a_transpose[0..(n_rows as usize) * (n_rows as usize)], n_rows);
 
             // precompute hash of encapsulation key blob
-            key_compute_encapsulation_key_hash(pk_mlkem_key, &mut p_comp_temps);
+            hash_h(&mut p_comp_temps.hash_state0, &pk_mlkem_key.encoded_t[0..cb_encoded_vector], &pk_mlkem_key.public_seed, &mut pk_mlkem_key.encaps_key_hash);
 
             pk_mlkem_key.has_private_seed = false;
             pk_mlkem_key.has_private_key = false;
@@ -362,12 +398,18 @@ pub(crate) fn key_get_value(
 ) -> Error
     ensures encapsulation_key {
         (format ≡ types.key-Format.EncapsulationKey)
-        → (length pb_dst.old ≡ 384 * pk_mlkem_key.now.params.n_rows + 32) → result ≡ types.common-Error.NoError
+        → (length pb_dst.old ≡ 384 * pk_mlkem_key.now.params.n_rows + 32)
+        → (result ≡ types.common-Error.NoError)
+        × (pb_dst.new ≡ take (384 * pk_mlkem_key.now.params.n_rows) pk_mlkem_key.now.encoded_t ++ pk_mlkem_key.now.public_seed)
     }
     ensures decapsulation_key {
         (format ≡ types.key-Format.DecapsulationKey)
         → (length pb_dst.old ≡ 2 * (384 * pk_mlkem_key.now.params.n_rows) + 3 * 32)
-        → (pk_mlkem_key.now.has_private_key ≡ true) → result ≡ types.common-Error.NoError
+        → (pk_mlkem_key.now.has_private_key ≡ true) → (result ≡ types.common-Error.NoError)
+        × (pb_dst.new
+            ≡ fips.vec_ByteEncode 12 (specs.polys (take pk_mlkem_key.now.params.n_rows pk_mlkem_key.now.s))
+              ++ (take (384 * pk_mlkem_key.now.params.n_rows) pk_mlkem_key.now.encoded_t
+              ++ (pk_mlkem_key.now.public_seed ++ (pk_mlkem_key.now.encaps_key_hash ++ pk_mlkem_key.now.private_random))))
     }
 {
     let mut pb_curr: usize = 0;
@@ -448,21 +490,21 @@ pub const SIZEOF_MAX_CIPHERTEXT: usize = 1568;
 pub const SIZEOF_AGREED_SECRET: usize = 32;
 pub const SIZEOF_ENCAPS_RANDOM: usize = 32;
 
-fn encapsulate_internal(
+/// K-PKE.Encrypt(ekPKE, m, r) (FIPS 203 Algorithm 14), for a key that can encapsulate to ekPKE:
+/// the ciphertext c = c₁ ‖ c₂ into `pb_ciphertext`. `pb_random` is m.
+fn k_pke_encrypt(
     pk_mlkem_key: &Key,
-    pb_agreed_secret: &mut [u8],
-    pb_ciphertext: &mut [u8],
     pb_random: &[u8; SIZEOF_ENCAPS_RANDOM],
+    r_outer: &[u8; 32],
+    pb_ciphertext: &mut [u8],
     p_comp_temps: &mut InternalComputationTemporaries,
-) -> Error
-    ensures {
-        (length pb_agreed_secret.old ≡ 32)
-        → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
-        → result ≡ types.common-Error.NoError
+)
+    requires { length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params }
+    ensures encrypted {
+        (ek : List ℕ) → specs.ek_ready pk_mlkem_key.now ek
+        → pb_ciphertext.new ≡ fips.K_PKE_Encrypt (specs.set_of pk_mlkem_key.now) ek pb_random.now r_outer.now
     }
 {
-    let cb_agreed_secret = pb_agreed_secret.len();
-    let cb_ciphertext = pb_ciphertext.len();
     let mut cbd_sample_buffer = [0u8; 3 * 64 + 1];
     let n_rows = pk_mlkem_key.params.n_rows;
     let n_bits_of_u = pk_mlkem_key.params.n_bits_of_u;
@@ -472,12 +514,8 @@ fn encapsulate_internal(
 
     // u vector encoded with n_bits_of_u * MLWE_POLYNOMIAL_COEFFICIENTS bits per polynomial
     let cb_u = (n_rows as usize) * (n_bits_of_u as usize) * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
-    // v polynomial encoded with n_bits_of_v * MLWE_POLYNOMIAL_COEFFICIENTS bits
-    let cb_v = (n_bits_of_v as usize) * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
 
-    if (cb_agreed_secret != SIZEOF_AGREED_SECRET) || (cb_ciphertext != cb_u + cb_v) {
-        return Error::InvalidArgument;
-    }
+    assert!(n_rows >= MATRIX_MIN_NROWS as u8 && n_rows <= MATRIX_MAX_NROWS as u8);
 
     let pvr_inner = &mut p_comp_temps.max_size_vector0[0..n_rows as usize];
     let pv_tmp = &mut p_comp_temps.max_size_vector1[0..n_rows as usize];
@@ -485,42 +523,8 @@ fn encapsulate_internal(
     let pe_tmp1 = &mut p_comp_temps.poly_element1;
     let pa_tmp = &mut p_comp_temps.poly_element_accumulator;
 
-    // cbd_sample_buffer = (K || rOuter) = SHA3-512(pb_random || encapsKeyHash)
-    p_comp_temps.hash_state0.set_alg(MlKemHashAlg::Sha3_512);
-    p_comp_temps.hash_state0.init();
-    p_comp_temps.hash_state0.append(pb_random);
-    p_comp_temps.hash_state0.append(&pk_mlkem_key.encaps_key_hash);
-    // Note (Rust): should we have a type that is less strict for the output of sha3_512_result?
-    // Note (Rust): no debug_assert!(SIZEOF_AGREED_SECRET < SHA3_512_RESULT_SIZE)?
-    p_comp_temps.hash_state0.result(
-        &mut cbd_sample_buffer[0..64], // Sha3_512::RESULT_SIZE
-    );
-
-    // Write K to pb_agreed_secret
-    pb_agreed_secret[0..SIZEOF_AGREED_SECRET]
-        .copy_from_slice(&cbd_sample_buffer[0..SIZEOF_AGREED_SECRET]);
-
-    // SymCrypt initializes p_shake_stateBase (hash_state0) with rOuter, and clones it for each
-    // PRF call below. Here each call absorbs rOuter again, so it is kept here, since the calls
-    // overwrite cbd_sample_buffer (see docs/PORTING.md).
-    let mut r_outer = [0u8; 32];
-    r_outer.copy_from_slice(&cbd_sample_buffer[cb_agreed_secret..cb_agreed_secret + 32]);
-
-    assert!(n_rows >= MATRIX_MIN_NROWS as u8 && n_rows <= MATRIX_MAX_NROWS as u8);
-
     // Expand rInner vector
-    for i in 0u8..n_rows {
-        cbd_sample_buffer[0] = i;
-        // p_comp_temps.hash_state1 = p_comp_temps.hash_state0.clone();
-        p_comp_temps.hash_state1.set_alg(MlKemHashAlg::Shake256);
-        p_comp_temps.hash_state1.init();
-        p_comp_temps.hash_state1.append(&r_outer);
-        p_comp_temps.hash_state1.append(&cbd_sample_buffer[0..1]);
-
-        p_comp_temps.hash_state1.extract(&mut cbd_sample_buffer[0..64usize*(n_eta1 as usize)], false);
-
-        poly_element_sample_cbd_from_bytes( &cbd_sample_buffer, n_eta1 as u32, &mut pvr_inner[i as usize]);
-    }
+    sample_vector_cbd(r_outer, 0, n_eta1, &mut cbd_sample_buffer, pvr_inner, &mut p_comp_temps.hash_state1);
 
     // Perform NTT on rInner
     vector_ntt(pvr_inner);
@@ -541,20 +545,7 @@ fn encapsulate_internal(
     vector_intt_and_mul_r(pv_tmp);
 
     // Expand e1 and add it to pv_tmp - do addition PolyElement-wise to reduce memory usage
-    for i in 0u8..n_rows {
-        cbd_sample_buffer[0] = n_rows+i;
-        // p_comp_temps.hash_state1 = p_comp_temps.hash_state0.clone();
-        p_comp_temps.hash_state1.set_alg(MlKemHashAlg::Shake256);
-        p_comp_temps.hash_state1.init();
-        p_comp_temps.hash_state1.append(&r_outer);
-        p_comp_temps.hash_state1.append(&cbd_sample_buffer[0..1]);
-
-        p_comp_temps.hash_state1.extract(&mut cbd_sample_buffer[0..64*(n_eta2 as usize)], false);
-
-        poly_element_sample_cbd_from_bytes( &cbd_sample_buffer, n_eta2 as u32, pe_tmp0 );
-
-        poly_element_add_in_place( pe_tmp0, &mut pv_tmp[i as usize] );
-    }
+    add_sampled_vector_cbd(r_outer, n_rows, n_eta2, &mut cbd_sample_buffer, pe_tmp0, pv_tmp, &mut p_comp_temps.hash_state1);
 
     // pv_tmp = u = INTT(Atranspose o rInner) + e1
     // Compress and encode u into prefix of ciphertext
@@ -567,19 +558,8 @@ fn encapsulate_internal(
     poly_element_intt_and_mul_r(pe_tmp0);
 
     // Expand e2 polynomial in pe_tmp1
-    cbd_sample_buffer[0] = 2 * n_rows;
-    // p_comp_temps.hash_state1 = p_comp_temps.hash_state0.clone();
-    p_comp_temps.hash_state1.set_alg(MlKemHashAlg::Shake256);
-    p_comp_temps.hash_state1.init();
-    p_comp_temps.hash_state1.append(&r_outer);
-    p_comp_temps.hash_state1.append(&cbd_sample_buffer[0..1]);
-
-    p_comp_temps.hash_state1.extract(
-        &mut cbd_sample_buffer[0..64 * (n_eta2 as usize)],
-        false,
-    );
-
-    poly_element_sample_cbd_from_bytes( &cbd_sample_buffer, n_eta2 as u32, pe_tmp1);
+    prf(&mut p_comp_temps.hash_state1, r_outer, 2 * n_rows, &mut cbd_sample_buffer[0..64 * (n_eta2 as usize)]);
+    poly_element_sample_cbd_from_bytes(&cbd_sample_buffer, n_eta2 as u32, pe_tmp1);
 
     // pe_tmp0 = INTT(t o r) + e2
     poly_element_add_in_place(pe_tmp1, pe_tmp0);
@@ -594,6 +574,58 @@ fn encapsulate_internal(
     poly_element_compress_and_encode(pe_tmp0, n_bits_of_v as u32, &mut pb_ciphertext[cb_u..]);
 
     wipe_slice(&mut cbd_sample_buffer);
+}
+
+fn encapsulate_internal(
+    pk_mlkem_key: &Key,
+    pb_agreed_secret: &mut [u8],
+    pb_ciphertext: &mut [u8],
+    pb_random: &[u8; SIZEOF_ENCAPS_RANDOM],
+    p_comp_temps: &mut InternalComputationTemporaries,
+) -> Error
+    ensures {
+        (length pb_agreed_secret.old ≡ 32)
+        → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → result ≡ types.common-Error.NoError
+    }
+    ensures encapsulated {
+        (ek : List ℕ) → specs.ek_ready pk_mlkem_key.now ek
+        → (length pb_agreed_secret.old ≡ 32)
+        → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → (pb_agreed_secret.new, pb_ciphertext.new) ≡ fips.Encaps_internal (specs.set_of pk_mlkem_key.now) ek pb_random.now
+    }
+{
+    let cb_agreed_secret = pb_agreed_secret.len();
+    let cb_ciphertext = pb_ciphertext.len();
+    let mut cbd_sample_buffer = [0u8; 64];
+    let n_rows = pk_mlkem_key.params.n_rows;
+    let n_bits_of_u = pk_mlkem_key.params.n_bits_of_u;
+    let n_bits_of_v = pk_mlkem_key.params.n_bits_of_v;
+
+    // u vector encoded with n_bits_of_u * MLWE_POLYNOMIAL_COEFFICIENTS bits per polynomial
+    let cb_u = (n_rows as usize) * (n_bits_of_u as usize) * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
+    // v polynomial encoded with n_bits_of_v * MLWE_POLYNOMIAL_COEFFICIENTS bits
+    let cb_v = (n_bits_of_v as usize) * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
+
+    if (cb_agreed_secret != SIZEOF_AGREED_SECRET) || (cb_ciphertext != cb_u + cb_v) {
+        return Error::InvalidArgument;
+    }
+
+    // cbd_sample_buffer = (K || rOuter) = SHA3-512(pb_random || encapsKeyHash)
+    hash_g(&mut p_comp_temps.hash_state0, pb_random, &pk_mlkem_key.encaps_key_hash, &mut cbd_sample_buffer);
+
+    // Write K to pb_agreed_secret
+    pb_agreed_secret[0..SIZEOF_AGREED_SECRET]
+        .copy_from_slice(&cbd_sample_buffer[0..SIZEOF_AGREED_SECRET]);
+
+    // SymCrypt initializes p_shake_stateBase (hash_state0) with rOuter, and clones it for each
+    // PRF call; here each call absorbs rOuter again, so it is kept here (see docs/PORTING.md).
+    let mut r_outer = [0u8; 32];
+    r_outer.copy_from_slice(&cbd_sample_buffer[cb_agreed_secret..cb_agreed_secret + 32]);
+
+    k_pke_encrypt(pk_mlkem_key, pb_random, &r_outer, pb_ciphertext, p_comp_temps);
+
+    wipe_slice(&mut cbd_sample_buffer);
     wipe_slice(&mut r_outer);
 
     Error::NoError
@@ -604,7 +636,19 @@ pub(crate) fn encapsulate_ex(
     pb_random: &[u8; SIZEOF_ENCAPS_RANDOM],
     pb_agreed_secret: &mut [u8],
     pb_ciphertext: &mut [u8],
-) -> Error {
+) -> Error
+    ensures {
+        (length pb_agreed_secret.old ≡ 32)
+        → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → result ≡ types.common-Error.NoError
+    }
+    ensures encapsulated {
+        (ek : List ℕ) → specs.ek_ready pk_mlkem_key.now ek
+        → (length pb_agreed_secret.old ≡ 32)
+        → (length pb_ciphertext.old ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → (pb_agreed_secret.new, pb_ciphertext.new) ≡ fips.Encaps_internal (specs.set_of pk_mlkem_key.now) ek pb_random.now
+    }
+{
     let mut p_comp_temps = InternalComputationTemporaries::new();
 
     encapsulate_internal(
@@ -616,6 +660,61 @@ pub(crate) fn encapsulate_ex(
     )
 }
 
+/// K-PKE.Decrypt(dkPKE, c) (FIPS 203 Algorithm 15), with the key's ŝ: m′ into `pb_decrypted_random`.
+fn k_pke_decrypt(
+    pk_mlkem_key: &Key,
+    pb_read_ciphertext: &[u8],
+    pb_decrypted_random: &mut [u8; SIZEOF_ENCAPS_RANDOM],
+    p_comp_temps: &mut InternalComputationTemporaries,
+)
+    requires { length pb_read_ciphertext.now ≡ specs.ciphertext_size pk_mlkem_key.now.params }
+    ensures decrypted {
+        (dk_pke : List ℕ) → specs.polys (take pk_mlkem_key.now.params.n_rows pk_mlkem_key.now.s)
+            ≡ fips.vec_ByteDecode pk_mlkem_key.now.params.n_rows 12 dk_pke
+        → pb_decrypted_random.new ≡ fips.K_PKE_Decrypt (specs.set_of pk_mlkem_key.now) dk_pke pb_read_ciphertext.now
+    }
+{
+    let n_rows = pk_mlkem_key.params.n_rows;
+    let n_bits_of_u = pk_mlkem_key.params.n_bits_of_u;
+    let n_bits_of_v = pk_mlkem_key.params.n_bits_of_v;
+
+    // u vector encoded with n_bits_of_u * MLWE_POLYNOMIAL_COEFFICIENTS bits per polynomial
+    let cb_u = n_rows as usize * n_bits_of_u as usize * (MLWE_POLYNOMIAL_COEFFICIENTS / 8);
+
+    let pvu = &mut p_comp_temps.max_size_vector0[0..n_rows as usize];
+    let pe_tmp0 = &mut p_comp_temps.poly_element0;
+    let pe_tmp1 = &mut p_comp_temps.poly_element1;
+    let pa_tmp = &mut p_comp_temps.poly_element_accumulator;
+
+    // Decode and decompress u
+    let sc_error =
+        vector_decode_and_decompress(&pb_read_ciphertext[0..cb_u], n_bits_of_u as u32, pvu);
+    prove! { sc_error ≡ types.common-Error.NoError };
+
+    // Perform NTT on u
+    vector_ntt(pvu);
+
+    // pe_tmp0 = (s o NTT(u)) ./ R
+    vector_mont_dot_product(&pk_mlkem_key.s[0..n_rows as usize], pvu, pe_tmp0, pa_tmp);
+
+    // pe_tmp0 = INTT(s o NTT(u))
+    poly_element_intt_and_mul_r(pe_tmp0);
+
+    // Decode and decompress v
+    let sc_error = poly_element_decode_and_decompress(
+        &pb_read_ciphertext[cb_u..],
+        n_bits_of_v as u32,
+        pe_tmp1,
+    );
+    prove! { sc_error ≡ types.common-Error.NoError };
+
+    // pe_tmp0 = w = v - INTT(s o NTT(u))
+    poly_element_sub_from_in_place(pe_tmp1, pe_tmp0);
+
+    // pbDecryptedRandom = m' = Encoding of w
+    poly_element_compress_and_encode(pe_tmp0, 1, pb_decrypted_random);
+}
+
 #[derive(Drop)]
 struct DecapsulateTemps {
     comp_temps: InternalComputationTemporaries,
@@ -623,7 +722,19 @@ struct DecapsulateTemps {
     reencapsulated_ciphertext: [u8; SIZEOF_MAX_CIPHERTEXT],
 }
 
-pub(crate) fn decapsulate(pk_mlkem_key: &Key, pb_ciphertext: &[u8], pb_agreed_secret: &mut [u8]) -> Error {
+pub(crate) fn decapsulate(pk_mlkem_key: &Key, pb_ciphertext: &[u8], pb_agreed_secret: &mut [u8]) -> Error
+    ensures {
+        (length pb_ciphertext.now ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → (length pb_agreed_secret.old ≡ 32) → (pk_mlkem_key.now.has_private_key ≡ true)
+        → result ≡ types.common-Error.NoError
+    }
+    ensures decapsulated {
+        (dk : List ℕ) → specs.dk_ready pk_mlkem_key.now dk
+        → (length pb_ciphertext.now ≡ specs.ciphertext_size pk_mlkem_key.now.params)
+        → (length pb_agreed_secret.old ≡ 32) → (pk_mlkem_key.now.has_private_key ≡ true)
+        → pb_agreed_secret.new ≡ fips.Decaps_internal (specs.set_of pk_mlkem_key.now) dk pb_ciphertext.now
+    }
+{
     let cb_ciphertext = pb_ciphertext.len();
     let cb_agreed_secret = pb_agreed_secret.len();
 
@@ -660,38 +771,8 @@ pub(crate) fn decapsulate(pk_mlkem_key: &Key, pb_ciphertext: &[u8], pb_agreed_se
     // Read the input ciphertext once to local pbReadCiphertext to ensure our view of ciphertext consistent
     pb_read_ciphertext.copy_from_slice(pb_ciphertext);
 
-    let pvu = &mut p_comp_temps.max_size_vector0[0..n_rows as usize];
-    let pe_tmp0 = &mut p_comp_temps.poly_element0;
-    let pe_tmp1 = &mut p_comp_temps.poly_element1;
-    let pa_tmp = &mut p_comp_temps.poly_element_accumulator;
-
-    // Decode and decompress u
-    let sc_error =
-        vector_decode_and_decompress(&pb_read_ciphertext[0..cb_u], n_bits_of_u as u32, pvu);
-    prove! { sc_error ≡ types.common-Error.NoError };
-
-    // Perform NTT on u
-    vector_ntt(pvu);
-
-    // pe_tmp0 = (s o NTT(u)) ./ R
-    vector_mont_dot_product(&pk_mlkem_key.s[0..n_rows as usize], pvu, pe_tmp0, pa_tmp);
-
-    // pe_tmp0 = INTT(s o NTT(u))
-    poly_element_intt_and_mul_r(pe_tmp0);
-
-    // Decode and decompress v
-    let sc_error = poly_element_decode_and_decompress(
-        &pb_read_ciphertext[cb_u..],
-        n_bits_of_v as u32,
-        pe_tmp1,
-    );
-    prove! { sc_error ≡ types.common-Error.NoError };
-
-    // pe_tmp0 = w = v - INTT(s o NTT(u))
-    poly_element_sub_from_in_place(pe_tmp1, pe_tmp0);
-
-    // pbDecryptedRandom = m' = Encoding of w
-    poly_element_compress_and_encode(pe_tmp0, 1, &mut pb_decrypted_random);
+    // pbDecryptedRandom = m' = K-PKE.Decrypt(dkPKE, c)
+    k_pke_decrypt(pk_mlkem_key, pb_read_ciphertext, &mut pb_decrypted_random, p_comp_temps);
 
     // Compute:
     //  pbDecapsulatedSecret = K' = Decapsulated secret (without implicit rejection)
@@ -707,12 +788,7 @@ pub(crate) fn decapsulate(pk_mlkem_key: &Key, pb_ciphertext: &[u8], pb_agreed_se
 
     // Compute the secret we will return if using implicit rejection
     // pbImplicitRejectionSecret = K_bar = SHAKE256( z || c )
-    let p_shake_state = &mut p_comp_temps.hash_state0;
-    p_shake_state.set_alg(MlKemHashAlg::Shake256);
-    p_shake_state.init();
-    p_shake_state.append(&pk_mlkem_key.private_random);
-    p_shake_state.append(pb_read_ciphertext);
-    p_shake_state.extract(&mut pb_implicit_rejection_secret, false);
+    hash_j(&mut p_comp_temps.hash_state0, &pk_mlkem_key.private_random, pb_read_ciphertext, &mut pb_implicit_rejection_secret);
 
     // Test if re-encryption was successful, without branching on the data (meant to be
     // constant time; Rattle proves nothing about timing)

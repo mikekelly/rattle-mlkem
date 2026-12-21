@@ -1,0 +1,233 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Kpke ⦃this_target : ThisTarget⦄ where
+
+-- The sampling loops of src/lib.rt against the twin: the matrix Â (SampleMatrix) and the noise
+-- vectors (SampleVector), each entry from hash.rt's XOF or PRF and ntt.rt's SampleNTT or
+-- SamplePolyCBD.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.Nat use mul-le-mul
+from native.List use
+    length-replicate, replicate,
+    ext_get_or, get_or, get_or-set-ne, get_or-set_same, length-map, length-set, length-take, map-set, set,
+    take_left
+from std.List use append_assoc, map
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from RattleLanguage.Target use address_space
+from Rattle.fips202.specs.Fips202 use of_fn, shake256
+from Rattle.fips203.specs.Fips203 use
+    PRF, SampleMatrix, SampleNTT, SamplePolyCBD, SampleVector, SampleVector_i, poly_add, vec_add, vec_at, vec_zero
+from Rattle.sha3.specs.Lemmas.Output use output-length, output-shake256
+from Rattle.mlkem.types use key-PolyElement as PolyElementValue
+from Rattle.mlkem.specs use cbd_vec, matrix, matrix_done, polys, rows_done
+from Rattle.mlkem.specs.Hash use absorbed_by
+from Rattle.mlkem.crate.proofs.Matrix use idx-inj, of_fn-at, of_fn-length, rows_done-step
+from Rattle.mlkem.crate.proofs.VectorCodec use of_fn-ext, rows_done-all
+from Rattle.mlkem.crate.proofs.Vectors use polys-at
+from Rattle.mlkem.crate.needs use
+    key_expand_public_matrix_from_public_seed-loop-j-preserved-goal,
+    sample_vector_cbd-loop-i-preserved-goal, sample_vector_cbd-returns-goal,
+    add_sampled_vector_cbd-loop-i-preserved-goal, add_sampled_vector_cbd-returns-goal
+
+-- ── The twin's SampleVector in closed form ──────────────────────────────────────────────
+
+SVi-gen : (η : ℕ) (s : List ℕ) (N m i : ℕ) (v : List (List ℕ)) → length v ≡ i + m
+  → ((j : ℕ) → j < i → get_or v j [] ≡ SamplePolyCBD η (PRF η s (N + j)))
+  → (length (SampleVector_i m i η s (N + i) v).0 ≡ i + m)
+  × ((j : ℕ) → j < i + m → get_or (SampleVector_i m i η s (N + i) v).0 j [] ≡ SamplePolyCBD η (PRF η s (N + j)))
+  × ((SampleVector_i m i η s (N + i) v).1 ≡ N + (i + m))
+SVi-gen η s N zero i v lv h = (lv, λ j hj. h j (omega hj), omega)
+SVi-gen η s N (suc m) i v lv h =
+  let x = SamplePolyCBD η (PRF η s (N + i)) in
+  let v' = set v i x in
+  let lv' : length v' ≡ suc i + m = length-set v i x ∙ omega lv in
+  let h' : (j : ℕ) → j < suc i → get_or v' j [] ≡ SamplePolyCBD η (PRF η s (N + j)) =
+    λ j hj.
+      let cases : (j < i) ⊎ (j ≡ i) = omega hj in
+      elim cases [
+        inl a ↦ get_or-set-ne v i j x [] (λ q. absurd (omega (q, a))) ∙ h j a
+      | inr b ↦ ap (λ k. get_or v' k []) b ∙ get_or-set_same v i x [] (omega lv) ∙ ap (λ k. SamplePolyCBD η (PRF η s (N + k))) (sym b)
+      ] in
+  let ih = SVi-gen η s N m (suc i) v' lv' h' in
+  let e : suc (N + i) ≡ N + suc i = omega in
+  let st : SampleVector_i (suc m) i η s (N + i) v ≡ SampleVector_i m (suc i) η s (N + suc i) v' =
+    ap (λ k. SampleVector_i m (suc i) η s k v') e in
+  rw st (ih.0 ∙ omega, λ j hj. ih.1 j (omega hj), ih.2 ∙ omega)
+
+length-vec_zero : (n : ℕ) → length (vec_zero n) ≡ n
+length-vec_zero n = length-replicate n (replicate 256 0)
+
+SV-all : (n η : ℕ) (s : List ℕ) (N : ℕ)
+  → (length (SampleVector n η s N).0 ≡ n)
+  × ((j : ℕ) → j < n → get_or (SampleVector n η s N).0 j [] ≡ SamplePolyCBD η (PRF η s (N + j)))
+  × ((SampleVector n η s N).1 ≡ N + n)
+SV-all n η s N =
+  let z : N + 0 ≡ N = omega in
+  let g = SVi-gen η s N n 0 (vec_zero n) (length-vec_zero n ∙ omega) (λ j hj. absurd (omega hj)) in
+  subst (λ k. (length (SampleVector_i n 0 η s k (vec_zero n)).0 ≡ n)
+      × ((j : ℕ) → j < n → get_or (SampleVector_i n 0 η s k (vec_zero n)).0 j [] ≡ SamplePolyCBD η (PRF η s (N + j)))
+      × ((SampleVector_i n 0 η s k (vec_zero n)).1 ≡ N + n)) z
+    (g.0 ∙ omega, λ j hj. g.1 j (omega hj), g.2 ∙ omega)
+
+pub SampleVector-closed : (n η : ℕ) (s : List ℕ) (N : ℕ) → (SampleVector n η s N).0 ≡ cbd_vec n η s N
+SampleVector-closed n η s N =
+  let g = SV-all n η s N in
+  ext_get_or [] (SampleVector n η s N).0 (cbd_vec n η s N) (g.0 ∙ sym (of_fn-length n (λ j. SamplePolyCBD η (PRF η s (N + j)))))
+    (λ j hj. g.1 j (omega (hj, g.0)) ∙ sym (of_fn-at n (λ j. SamplePolyCBD η (PRF η s (N + j))) [] j (omega (hj, g.0))))
+
+pub SampleVector-next : (n η : ℕ) (s : List ℕ) (N : ℕ) → (SampleVector n η s N).1 ≡ N + n
+SampleVector-next n η s N = (SV-all n η s N).2
+
+pub cbd_vec-length : (n η : ℕ) (s : List ℕ) (N : ℕ) → length (cbd_vec n η s N) ≡ n
+cbd_vec-length n η s N = of_fn-length n (λ j. SamplePolyCBD η (PRF η s (N + j)))
+
+-- ── PRF into the buffer, then SamplePolyCBD from it ───────────────────────────────────────
+
+pub shake256-length : (m : List ℕ) (n : ℕ) → length (shake256 m n) ≡ n
+shake256-length m n = ap length (sym (output-shake256 m n)) ∙ output-length 136 31 m n (omega) (omega) refl
+
+-- The buffer's first 64η bytes get PRF_η(s, n), and SamplePolyCBD reads them.
+pub prf-cbd : (buf part_old part_new newbuf c s : List ℕ) (eta n : ℕ) → eta ≡ 2 → length buf ≡ 193
+  → part_old ≡ drop 0 (take (64 * eta) buf)
+  → newbuf ≡ (take 0 (take (64 * eta) buf) ++ part_new) ++ drop (64 * eta) buf
+  → part_new ≡ shake256 (s ++ [ n ]) (length part_old)
+  → c ≡ SamplePolyCBD eta (take (64 * eta) newbuf)
+  → c ≡ SamplePolyCBD eta (PRF eta s n)
+unfolding PRF
+prf-cbd buf part_old part_new newbuf c s eta n e2 lb po nb pn cc =
+  let lpo : length part_old ≡ 64 * eta = ap length po ∙ length-take (64 * eta) buf ∙ omega (e2, lb) in
+  let pn' : part_new ≡ shake256 (s ++ [ n ]) (64 * eta) = pn ∙ ap (shake256 (s ++ [ n ])) lpo in
+  let lpn : length part_new ≡ 64 * eta = ap length pn' ∙ shake256-length (s ++ [ n ]) (64 * eta) in
+  let tk : take (64 * eta) newbuf ≡ part_new =
+    ap (take (64 * eta)) nb
+      ∙ ap (λ k. take k (part_new ++ drop (64 * eta) buf)) (sym lpn)
+      ∙ take_left part_new (drop (64 * eta) buf) in
+  cc ∙ ap (SamplePolyCBD eta) (tk ∙ pn')
+
+pub mul-lt-sq : (i j n : ℕ) → i < n → j < n → i * n + j < n * n
+mul-lt-sq i j n hi hj = let le : suc i * n ≤ n * n = mul-le-mul hi (let r : n ≤ n = omega in r) in omega (le, hj)
+
+-- ── The loops ───────────────────────────────────────────────────────────────────────────
+
+pub sample_vector_cbd-loop-i-preserved {𝓁} : sample_vector_cbd-loop-i-preserved-goal {𝓁}
+sample_vector_cbd-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let n = length known.args.pv.old in
+  let eta = known.args.eta in
+  let s = known.args.s.now in
+  let n0 = known.args.n0 in
+  let T = cbd_vec n eta s n0 in
+  let buf = known.loop-i.cbd_sample_buffer in
+  let lends = known.index.ensures.value in
+  let here0 : known.borrow-poly_element_sample_cbd_from_bytes.new.c ≡ SamplePolyCBD eta (PRF eta s (n0 + i)) =
+    prf-cbd buf known.index.result.old known.borrow.new known.borrow-index.new
+      known.borrow-poly_element_sample_cbd_from_bytes.new.c s eta (n0 + i) known.requires.0
+      known.ranges-loop-i.cbd_sample_buffer-length lends.0
+      (lends.1 ∙ ap (λ l. (take 0 (take (64 * eta) buf) ++ l) ++ drop (64 * eta) buf) known.end-value)
+      known.prf.ensures.value known.poly_element_sample_cbd_from_bytes.ensures.sampled in
+  let lt : i < n = omega (known.loop-i-test.is, known.len.ensures.value) in
+  let here : known.borrow-poly_element_sample_cbd_from_bytes.new.c ≡ get_or T i [] =
+    here0 ∙ sym (of_fn-at n (λ j. SamplePolyCBD eta (PRF eta s (n0 + j))) [] i lt) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len.range)) in
+  rw next (rows_done-step known.loop-i.pv known.args.pv.old T i known.borrow-poly_element_sample_cbd_from_bytes.new inv
+    (omega (lt, known.loop-i.pv-keeps_length)) here)
+
+pub sample_vector_cbd-returns {𝓁} : sample_vector_cbd-returns-goal {𝓁}
+sample_vector_cbd-returns known =
+  let n = length known.args.pv.old in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len.ensures.value) in
+  let T = cbd_vec n known.args.eta known.args.s.now known.args.n0 in
+  ap polys known.end-pv
+    ∙ rows_done-all known.loop-i.pv known.args.pv.old T known.loop-i.i known.loop-i.invariant (sym all_i)
+        (cbd_vec-length n known.args.eta known.args.s.now known.args.n0 ∙ sym all_i)
+    ∙ sym (SampleVector-closed n known.args.eta known.args.s.now known.args.n0)
+
+pub add_sampled_vector_cbd-loop-i-preserved {𝓁} : add_sampled_vector_cbd-loop-i-preserved-goal {𝓁}
+add_sampled_vector_cbd-loop-i-preserved known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let n = length known.args.pv.old in
+  let eta = known.args.eta in
+  let s = known.args.s.now in
+  let n0 = known.args.n0 in
+  let E = cbd_vec n eta s n0 in
+  let T = vec_add n (polys known.args.pv.old) E in
+  let buf = known.loop-i.cbd_sample_buffer in
+  let lends = known.index.ensures.value in
+  let sampled : known.borrow-poly_element_sample_cbd_from_bytes.new.c ≡ SamplePolyCBD eta (PRF eta s (n0 + i)) =
+    prf-cbd buf known.index.result.old known.borrow.new known.borrow-index.new
+      known.borrow-poly_element_sample_cbd_from_bytes.new.c s eta (n0 + i) known.requires.0
+      known.ranges-loop-i.cbd_sample_buffer-length lends.0
+      (lends.1 ∙ ap (λ l. (take 0 (take (64 * eta) buf) ++ l) ++ drop (64 * eta) buf) known.end-value)
+      known.prf.ensures.value known.poly_element_sample_cbd_from_bytes.ensures.sampled in
+  let lt : i < n = omega (known.loop-i-test.is, known.len.ensures.value) in
+  let old_i : known.element-pv.value.c ≡ get_or (polys known.args.pv.old) i [] =
+    sym (polys-at known.loop-i.pv i known.element-pv.value known.element-pv.is) ∙ inv.2 i (omega) in
+  let here : known.borrow-poly_element_add_in_place.new.c ≡ get_or T i [] =
+    known.poly_element_add_in_place.ensures.value
+      ∙ ap₂ (λ x y. poly_add x y) old_i (sampled ∙ sym (of_fn-at n (λ j. SamplePolyCBD eta (PRF eta s (n0 + j))) [] i lt))
+      ∙ sym (of_fn-at n (λ j. poly_add (vec_at (polys known.args.pv.old) j) (vec_at E j)) [] i lt) in
+  let next : (i + 1) % address_space known.target ≡ i + 1 =
+    rw known.wide_words.address_space (omega (known.loop-i-test.is, known.len.range)) in
+  rw next (rows_done-step known.loop-i.pv known.args.pv.old T i known.borrow-poly_element_add_in_place.new inv
+    (omega (lt, known.loop-i.pv-keeps_length)) here)
+
+pub add_sampled_vector_cbd-returns {𝓁} : add_sampled_vector_cbd-returns-goal {𝓁}
+add_sampled_vector_cbd-returns known =
+  let n = length known.args.pv.old in
+  let all_i : known.loop-i.i ≡ n = omega (known.loop-i-test.is, known.loop-i.is-between, known.len.ensures.value) in
+  let E = cbd_vec n known.args.eta known.args.s.now known.args.n0 in
+  let T = vec_add n (polys known.args.pv.old) E in
+  ap polys known.end-pv
+    ∙ rows_done-all known.loop-i.pv known.args.pv.old T known.loop-i.i known.loop-i.invariant (sym all_i)
+        (of_fn-length n (λ j. poly_add (vec_at (polys known.args.pv.old) j) (vec_at E j)) ∙ sym all_i)
+    ∙ ap (vec_add n (polys known.args.pv.old)) (sym (SampleVector-closed n known.args.eta known.args.s.now known.args.n0))
+
+pub key_expand_public_matrix_from_public_seed-loop-j-preserved {𝓁} :
+  key_expand_public_matrix_from_public_seed-loop-j-preserved-goal {𝓁}
+key_expand_public_matrix_from_public_seed-loop-j-preserved known =
+  let inv = known.loop-j.invariant in
+  let n = known.args.n_rows in
+  let i = known.loop-i.i in
+  let j = known.loop-j.j in
+  let ρ = known.args.public_seed.now in
+  let a = known.loop-j.a in
+  let idx = i * n + j in
+  let p = known.borrow-poly_element_sample_ntt_from_shake128.new in
+  let la : length a ≡ n * n = inv.0 in
+  let lidx : idx < length a = omega (la, mul-lt-sq i j n known.loop-i-test.is known.loop-j-test.is) in
+  let ji : ρ ++ [ j, i ] ≡ ρ ++ [ j ] ++ [ i ] = sym (append_assoc ρ [ j ] [ i ]) in
+  let here : p.c ≡ SampleNTT (ρ ++ [ j ] ++ [ i ]) =
+    known.poly_element_sample_ntt_from_shake128.ensures.sampled (ρ ++ [ j ] ++ [ i ])
+      (subst (λ l. absorbed_by known.borrow-xof_absorb.new l) ji known.xof_absorb.ensures.absorbed) in
+  let ps : polys (set a idx p) ≡ set (polys a) idx p.c = map-set (λ (q : PolyElementValue). q.c) a idx p in
+  let lp : idx < length (polys a) = omega (lidx, length-map a (λ (q : PolyElementValue). q.c)) in
+  let nextj : (j + 1) % 2 ^ 8 ≡ j + 1 = omega (known.loop-j-test.is, known.requires) in
+  rw nextj
+    ( length-set a idx p ∙ la
+    , λ r c hr hc w.
+        let d : (r * n + c ≡ idx) ⊎ ((r * n + c ≡ idx) → ⊥) = omega in
+        ap (λ l. get_or l (r * n + c) []) ps ∙ elim d [
+          inl e ↦
+            let rc = idx-inj n r c i j hc known.loop-j-test.is e in
+            ap (λ x. get_or (set (polys a) idx p.c) x []) e
+              ∙ get_or-set_same (polys a) idx p.c [] lp ∙ here
+              ∙ ap₂ (λ x y. SampleNTT (ρ ++ [ y ] ++ [ x ])) (sym rc.0) (sym rc.1)
+        | inr ne ↦
+            get_or-set-ne (polys a) idx (r * n + c) p.c [] (λ q. ne (sym q))
+              ∙ inv.1 r c hr hc (elim w [
+                  inl a1 ↦ inl a1
+                | inr b1 ↦
+                    let cj : (c < j) ⊎ (c ≡ j) = omega b1.1 in
+                    elim cj [
+                      inl cl ↦ inr (b1.0, cl)
+                    | inr ce ↦ absurd (ne (ap₂ (λ x y. x * n + y) b1.0 ce))
+                    ]
+                ])
+        ]
+    )

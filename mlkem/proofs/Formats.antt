@@ -1,0 +1,702 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Formats ⦃this_target : ThisTarget⦄ where
+
+-- The key formats (src/lib.rt, key_get_value and key_set_value): the bytes written one field
+-- after another, and the fields read from their slices of the blob.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, ltb, min, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌&&◌
+from native.List use
+    drop-append, drop-drop, drop_of_length-le, length-append, length-drop, length-take, length-take_of_le, take-take, take_left,
+    take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from Rattle.fips203.specs.Fips203 use vec_ByteEncode
+from Rattle.mlkem.specs use polys
+from Rattle.mlkem.crate.needs use
+    key_get_value-returns-clause-encapsulation_key-goal, key_get_value-returns-clause-decapsulation_key-goal,
+    key_set_value-returns-then-not-eq-3-clause-encapsulation_key-goal,
+    key_set_value-returns-then-not-eq-clause-decapsulation_key-goal, key_set_value-returns-then-not-eq-2-clause-decapsulation_key-goal,
+    key_set_value-returns-then-not-const_time_slices_equal-clause-decapsulation_key-goal,
+    key_set_value-returns-clause-encapsulation_key-goal, key_set_value-returns-clause-seed-goal,
+    key_set_value-returns-clause-decapsulation_key-goal
+from Rattle.mlkem.types use key-Key as KeyValue, key-InternalParams as InternalParams, key-PolyElement as PolyElementValue
+from Rattle.mlkem.specs use dk_accepted, dk_ready, ek_ready, generated
+from native.Nat use mul-le-mul
+from Rattle.fips203.specs.Fips203 use
+    BytesToBits, Decaps_KeyCheck, Encaps_KeyCheck, H, ParameterSet, SampleMatrix, bits_value, bytes_eq, k, slice,
+    transpose, vec_ByteDecode
+from Rattle.mlkem.specs use matrix, modulus_check, set_of
+from Rattle.mlkem.types use common-Error
+from Rattle.mlkem.crate.proofs.ModCheck use and-true, bytes-drop, bytes_eq-refl, bytes_eq-true, modulus-check
+from Rattle.mlkem.crate.proofs.Encoding use bytes, bytes-take
+from Rattle.mlkem.crate.proofs.Kem use front0, lend0
+from native.List use drop-take, take-add
+
+-- A write of src at [s, e) into a buffer that holds P and then old's bytes from s on, through a
+-- mutable subslice (LendsBetween) that a copy fills with src.
+pub write-next : (old Bk Bn pnew src P : List ℕ) (s e : ℕ) → Bk ≡ P ++ drop s old → length P ≡ s → s ≤ e
+  → e ≤ length old → length src ≡ e - s
+  → Bn ≡ (take s (take e Bk) ++ pnew) ++ drop e Bk → pnew ≡ src
+  → Bn ≡ (P ++ src) ++ drop e old
+write-next old Bk Bn pnew src P s e bk lp se el ls bn ps =
+  let front : take s (take e Bk) ≡ P =
+    take-take s e Bk ∙ ap (λ m. take m Bk) (let q : min s e ≡ s = omega se in q) ∙ ap (take s) bk
+      ∙ ap (λ m. take m (P ++ drop s old)) (sym lp) ∙ take_left P (drop s old) in
+  let back : drop e Bk ≡ drop e old =
+    ap (drop e) bk ∙ drop-append e P (drop s old)
+      ∙ ap₂ (λ a c. a ++ c) (drop_of_length-le P {i = e} (omega (lp, se))) (drop-drop (e - length P) s old)
+      ∙ ap (λ m. drop m old) (let q : s + (e - length P) ≡ e = omega (lp, se) in q) in
+  bn ∙ ap₂ (λ a c. (a ++ c) ++ drop e Bk) front ps ∙ ap (λ l. (P ++ src) ++ l) back
+
+pub key_get_value-returns-clause-encapsulation_key {𝓁} : key_get_value-returns-clause-encapsulation_key-goal {𝓁}
+key_get_value-returns-clause-encapsulation_key known fmt ld =
+  let key = known.args.pk_mlkem_key.now in
+  let old = known.args.pb_dst.old in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * key.params.n_rows = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let T = take (384 * key.params.n_rows) key.encoded_t in
+  let ρ = key.public_seed in
+  ( refl
+  , known.end-pb_dst ∙ elim known.match-format.branch [
+      inl w ↦ absurd (grind_qf only (w.in-PrivateSeed.is, fmt))
+    | inr r ↦ elim r [
+        inl w ↦ absurd (grind_qf only (w.in-DecapsulationKey.is, fmt))
+      | inr w ↦
+          let lT : length (take cb key.encoded_t) ≡ cb =
+            length-take_of_le cb key.encoded_t (omega (ecb, vp.1, known.ranges.pk_mlkem_key-encoded_t-length)) in
+          let B1 = w.borrow-index-in-EncapsulationKey.new in
+          let B2 = w.borrow-index-in-EncapsulationKey-2.new in
+          let l1 = w.index-in-EncapsulationKey.ensures.value in
+          let l2 = w.index-in-EncapsulationKey-3.ensures.value in
+          let w1 : B1 ≡ ([] ++ take cb key.encoded_t) ++ drop (0 + cb) old =
+            write-next old old B1 w.index-in-EncapsulationKey.result.new (take cb key.encoded_t) [] 0 (0 + cb)
+              refl refl (omega) (omega (ld, ecb)) (omega lT) l1.1
+              (w.copy_from_slice-in-EncapsulationKey.ensures.value ∙ w.index-in-EncapsulationKey-2.ensures.value) in
+          let lρ : length ρ ≡ 32 = known.ranges.pk_mlkem_key-public_seed-length in
+          let pc : w.pb_curr.result ≡ 0 + cb = w.pb_curr.is in
+          let lρ' : w.len-in-EncapsulationKey-2.result ≡ 32 = w.len-in-EncapsulationKey-2.ensures.value ∙ lρ in
+          let w2 : B2 ≡ (([] ++ take cb key.encoded_t) ++ ρ) ++ drop (w.pb_curr.result + w.len-in-EncapsulationKey-2.result) old =
+            write-next old B1 B2 w.index-in-EncapsulationKey-3.result.new ρ ([] ++ take cb key.encoded_t)
+              w.pb_curr.result (w.pb_curr.result + w.len-in-EncapsulationKey-2.result)
+              (w1 ∙ ap (λ m. ([] ++ take cb key.encoded_t) ++ drop m old) (sym pc)) (omega (lT, pc)) (omega)
+              (omega (ld, ecb, pc, lρ')) (omega (lρ, lρ')) l2.1 w.copy_from_slice-in-EncapsulationKey-2.ensures.value in
+          w.pb_dst-is ∙ w2
+            ∙ ap (λ l. (([] ++ take cb key.encoded_t) ++ ρ) ++ l)
+                (drop_of_length-le old {i = w.pb_curr.result + w.len-in-EncapsulationKey-2.result} (omega (ld, ecb, pc, lρ')))
+            ∙ append-nil (take cb key.encoded_t ++ ρ)
+            ∙ ap (λ m. take m key.encoded_t ++ ρ) ecb
+      ]
+    ]
+  )
+
+pub key_get_value-returns-clause-decapsulation_key {𝓁} : key_get_value-returns-clause-decapsulation_key-goal {𝓁}
+key_get_value-returns-clause-decapsulation_key known fmt ld hk =
+  let key = known.args.pk_mlkem_key.now in
+  let old = known.args.pb_dst.old in
+  let n = key.params.n_rows in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let ρ = key.public_seed in
+  let h = key.encaps_key_hash in
+  let z = key.private_random in
+  let lρ : length ρ ≡ 32 = known.ranges.pk_mlkem_key-public_seed-length in
+  let lh : length h ≡ 32 = known.ranges.pk_mlkem_key-encaps_key_hash-length in
+  let lz : length z ≡ 32 = known.ranges.pk_mlkem_key-private_random-length in
+  ( refl
+  , known.end-pb_dst ∙ elim known.match-format.branch [
+      inl w ↦ absurd (grind_qf only (w.in-PrivateSeed.is, fmt))
+    | inr r ↦ elim r [
+        inl w ↦
+          let S = vec_ByteEncode 12 (polys (take n key.s)) in
+          let T = take cb key.encoded_t in
+          let lT : length T ≡ cb = length-take_of_le cb key.encoded_t (omega (ecb, vp.1, known.ranges.pk_mlkem_key-encoded_t-length)) in
+          let l1 = w.index-in-DecapsulationKey-2.ensures.value in
+          let sv : w.borrow.new ≡ S =
+            w.vector_compress_and_encode.ensures.uncompressed refl ∙ ap (λ l. vec_ByteEncode 12 (polys l)) w.index-in-DecapsulationKey.ensures.value in
+          let lS : length w.borrow.new ≡ cb =
+            w.borrow.length ∙ ap length l1.0 ∙ length-take_of_le cb old (omega (ld, ecb)) in
+          let B1 = w.borrow-index-in-DecapsulationKey.new in
+          let w1 : B1 ≡ ([] ++ S) ++ drop cb old =
+            write-next old old B1 w.index-in-DecapsulationKey-2.result.new S [] 0 cb refl refl (omega) (omega (ld, ecb))
+              (omega (sym (ap length sv) ∙ lS)) l1.1 (w.end-value ∙ sv) in
+          let lS' : length ([] ++ S) ≡ cb = sym (ap length sv) ∙ lS in
+          let p1 : w.pb_curr.result ≡ cb = w.pb_curr.is ∙ omega in
+          let B2 = w.borrow-index-in-DecapsulationKey-2.new in
+          let w2 : B2 ≡ (([] ++ S) ++ T) ++ drop (w.pb_curr.result + cb) old =
+            write-next old B1 B2 w.index-in-DecapsulationKey-3.result.new T ([] ++ S) w.pb_curr.result (w.pb_curr.result + cb)
+              (w1 ∙ ap (λ m. ([] ++ S) ++ drop m old) (sym p1)) (lS' ∙ sym p1) (omega) (omega (ld, ecb, p1)) (omega lT)
+              w.index-in-DecapsulationKey-3.ensures.value.1
+              (w.copy_from_slice-in-DecapsulationKey.ensures.value ∙ w.index-in-DecapsulationKey-4.ensures.value) in
+          let P2 = ([] ++ S) ++ T in
+          let lP2 : length P2 ≡ 2 * cb = length-append ([] ++ S) T ∙ omega (lS', lT) in
+          let p2 : w.pb_curr-2.result ≡ 2 * cb = w.pb_curr-2.is ∙ omega p1 in
+          let e3 : w.len-in-DecapsulationKey-2.result ≡ 32 = w.len-in-DecapsulationKey-2.ensures.value ∙ lρ in
+          let B3 = w.borrow-index-in-DecapsulationKey-3.new in
+          let w3 : B3 ≡ (P2 ++ ρ) ++ drop (w.pb_curr-2.result + w.len-in-DecapsulationKey-2.result) old =
+            write-next old B2 B3 w.index-in-DecapsulationKey-5.result.new ρ P2 w.pb_curr-2.result
+              (w.pb_curr-2.result + w.len-in-DecapsulationKey-2.result)
+              (w2 ∙ ap (λ m. P2 ++ drop m old) (omega (p1, p2))) (lP2 ∙ sym p2) (omega) (omega (ld, ecb, p2, e3)) (omega (lρ, e3))
+              w.index-in-DecapsulationKey-5.ensures.value.1 w.copy_from_slice-in-DecapsulationKey-2.ensures.value in
+          let P3 = P2 ++ ρ in
+          let lP3 : length P3 ≡ 2 * cb + 32 = length-append P2 ρ ∙ omega (lP2, lρ) in
+          let p3 : w.pb_curr-3.result ≡ 2 * cb + 32 = w.pb_curr-3.is ∙ omega (p2, w.len-in-DecapsulationKey-3.ensures.value, lρ) in
+          let e4 : w.len-in-DecapsulationKey-4.result ≡ 32 = w.len-in-DecapsulationKey-4.ensures.value ∙ lh in
+          let B4 = w.borrow-index-in-DecapsulationKey-4.new in
+          let w4 : B4 ≡ (P3 ++ h) ++ drop (w.pb_curr-3.result + w.len-in-DecapsulationKey-4.result) old =
+            write-next old B3 B4 w.index-in-DecapsulationKey-6.result.new h P3 w.pb_curr-3.result
+              (w.pb_curr-3.result + w.len-in-DecapsulationKey-4.result)
+              (w3 ∙ ap (λ m. P3 ++ drop m old) (omega (p2, p3, e3))) (lP3 ∙ sym p3) (omega) (omega (ld, ecb, p3, e4)) (omega (lh, e4))
+              w.index-in-DecapsulationKey-6.ensures.value.1 w.copy_from_slice-in-DecapsulationKey-3.ensures.value in
+          let P4 = P3 ++ h in
+          let lP4 : length P4 ≡ 2 * cb + 64 = length-append P3 h ∙ omega (lP3, lh) in
+          let p4 : w.pb_curr-4.result ≡ 2 * cb + 64 = w.pb_curr-4.is ∙ omega (p3, w.len-in-DecapsulationKey-5.ensures.value, lh) in
+          let e5 : w.len-in-DecapsulationKey-6.result ≡ 32 = w.len-in-DecapsulationKey-6.ensures.value ∙ lz in
+          let B5 = w.borrow-index-in-DecapsulationKey-5.new in
+          let w5 : B5 ≡ (P4 ++ z) ++ drop (w.pb_curr-4.result + w.len-in-DecapsulationKey-6.result) old =
+            write-next old B4 B5 w.index-in-DecapsulationKey-7.result.new z P4 w.pb_curr-4.result
+              (w.pb_curr-4.result + w.len-in-DecapsulationKey-6.result)
+              (w4 ∙ ap (λ m. P4 ++ drop m old) (omega (p3, p4, e4))) (lP4 ∙ sym p4) (omega) (omega (ld, ecb, p4, e5)) (omega (lz, e5))
+              w.index-in-DecapsulationKey-7.ensures.value.1 w.copy_from_slice-in-DecapsulationKey-4.ensures.value in
+          w.pb_dst-is ∙ w5
+            ∙ ap (λ l. (P4 ++ z) ++ l)
+                (drop_of_length-le old {i = w.pb_curr-4.result + w.len-in-DecapsulationKey-6.result} (omega (ld, ecb, p4, e5)))
+            ∙ append-nil (P4 ++ z)
+            ∙ append_assoc P3 h z ∙ append_assoc P2 ρ (h ++ z) ∙ append_assoc S T (ρ ++ (h ++ z))
+            ∙ ap (λ m. S ++ (take m key.encoded_t ++ (ρ ++ (h ++ z)))) ecb
+      | inr w ↦ absurd (grind_qf only (w.in-EncapsulationKey.is, fmt))
+      ]
+    ]
+  )
+
+-- ── Importing a key (key_set_value) ────────────────────────────────────────────────────
+
+-- The modulus check of §7.2 on B, as the d = 12 decoder's `checked` clause states it.
+pub mc-iff : (P : ParameterSet) (n : ℕ) (B : List ℕ) → n ≡ k P → length B ≡ 384 * n → bytes B
+  → (modulus_check P B ≡ true)
+    ↔ ((i : ℕ) → i < n → (t : ℕ) → t < 256 → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329)
+mc-iff P n B en lB ok = subst (λ m. (bytes_eq (vec_ByteEncode 12 (vec_ByteDecode m 12 B)) B ≡ true)
+    ↔ ((i : ℕ) → i < n → (t : ℕ) → t < 256 → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329)) en
+  (modulus-check n B lB ok)
+
+-- Encaps_KeyCheck is the modulus check on ek's first 384k bytes.
+pub ekc-eq : (P : ParameterSet) (ek : List ℕ) → Encaps_KeyCheck P ek ≡ modulus_check P (take (384 * k P) ek)
+unfolding Encaps_KeyCheck
+ekc-eq P ek = refl
+
+-- d bytes from a, as `&src[a..a + d]` reads them.
+pub mid : (src : List ℕ) (a d : ℕ) → drop a (take (a + d) src) ≡ take d (drop a src)
+mid src a d = drop-take a (a + d) src ∙ ap (λ m. take m (drop a src)) (let e : a + d - a ≡ d = omega in e)
+
+pub key_set_value-returns-then-not-eq-3-clause-encapsulation_key {𝓁} :
+  key_set_value-returns-then-not-eq-3-clause-encapsulation_key-goal {𝓁}
+key_set_value-returns-then-not-eq-3-clause-encapsulation_key known fmt ls =
+  let key = known.args.pk_mlkem_key.old in
+  let P = set_of key in
+  let n = key.params.n_rows in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let pm = vp.9 in
+  let src = known.args.pb_src.now in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  let E0 = key.encoded_t in
+  let Enew : known.borrow-index-in-EncapsulationKey.new ≡ take cb src ++ drop cb E0 =
+    lend0 E0 known.borrow-index-in-EncapsulationKey.new known.index-in-EncapsulationKey.result.new (take cb src) cb
+      known.index-in-EncapsulationKey.ensures.value.1
+      (known.copy_from_slice-in-EncapsulationKey.ensures.value ∙ known.index-in-EncapsulationKey-2.ensures.value
+        ∙ ap (λ m. take m src) (let e : 0 + cb ≡ cb = omega in e)) in
+  let ltcb : length (take cb src) ≡ cb = length-take_of_le cb src (omega (ls, ecb)) in
+  let dsrc : known.index-in-EncapsulationKey-3.result.now ≡ take cb src =
+    known.index-in-EncapsulationKey-3.ensures.value ∙ ap (take cb) Enew ∙ front0 (take cb src) (drop cb E0) cb ltcb in
+  let lt4 : length known.index-in-EncapsulationKey-4.result.old ≡ n =
+    ap length known.index-in-EncapsulationKey-4.ensures.value.0 ∙ length-take_of_le n key.t (omega (vp.1, known.ranges.pk_mlkem_key-t-length)) in
+  let sc = known.vector_decode_and_decompress-sc_error-in-EncapsulationKey.result in
+  let ne : (sc ≡ common-Error.NoError) → ⊥ =
+    λ q. grind_qf only (known.eq-in-EncapsulationKey.ensures.value, known.if-not-eq-in-EncapsulationKey.is, q) in
+  let chk = (known.vector_decode_and_decompress-sc_error-in-EncapsulationKey.ensures.checked refl).1 in
+  let mc = mc-iff P n (take cb src) pm.0 (ltcb ∙ ecb) (bytes-take cb src known.ranges.pb_src-items) in
+  let cbk : cb ≡ 384 * k P = ecb ∙ ap (λ x. 384 * x) pm.0 in
+  ( ( λ q. absurd (ne q)
+    , λ kc.
+        let mcB : modulus_check P (take cb src) ≡ true =
+          ap (λ m. modulus_check P (take m src)) cbk ∙ sym (ekc-eq P src) ∙ kc in
+        absurd (ne (chk (λ i hi t ht.
+          subst (λ B. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329) (sym dsrc)
+            (mc.0 mcB i (omega (hi, lt4)) t ht))))
+    )
+  , λ q. absurd (ne q)
+  )
+
+-- The ek inside dk: its first 384k bytes, and all of it.
+pub ek-in-dk : (src : List ℕ) (cb : ℕ) → take cb (take (cb + 32) (drop cb src)) ≡ take cb (drop cb src)
+ek-in-dk src cb = take-take cb (cb + 32) (drop cb src) ∙ ap (λ m. take m (drop cb src)) (let e : min cb (cb + 32) ≡ cb = omega in e)
+
+pub ek-split : (src : List ℕ) (cb : ℕ) → take cb (drop cb src) ++ take 32 (drop (cb + cb) src) ≡ take (cb + 32) (drop cb src)
+ek-split src cb = ap (λ l. take cb (drop cb src) ++ take 32 l) (sym (drop-drop cb cb src)) ∙ sym (take-add cb 32 (drop cb src))
+
+pub key_set_value-returns-then-not-eq-clause-decapsulation_key {𝓁} :
+  key_set_value-returns-then-not-eq-clause-decapsulation_key-goal {𝓁}
+key_set_value-returns-then-not-eq-clause-decapsulation_key known fmt ls =
+  let key = known.args.pk_mlkem_key.old in
+  let P = set_of key in
+  let n = key.params.n_rows in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let pm = vp.9 in
+  let src = known.args.pb_src.now in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  let cbk : cb ≡ 384 * k P = ecb ∙ ap (λ x. 384 * x) pm.0 in
+  let ltcb : length (take cb src) ≡ cb = length-take_of_le cb src (omega (ls, ecb)) in
+  let dsrc : known.index-in-DecapsulationKey.result.now ≡ take cb src =
+    known.index-in-DecapsulationKey.ensures.value ∙ ap (λ m. take m src) (let e : 0 + cb ≡ cb = omega in e) in
+  let lt2 : length known.index-in-DecapsulationKey-2.result.old ≡ n =
+    ap length known.index-in-DecapsulationKey-2.ensures.value.0 ∙ length-take_of_le n key.s (omega (vp.1, known.ranges.pk_mlkem_key-s-length)) in
+  let sc = known.vector_decode_and_decompress-sc_error.result in
+  let ne : (sc ≡ common-Error.NoError) → ⊥ = λ q. grind_qf only (known.eq.ensures.value, known.if-not-eq.is, q) in
+  let chk = (known.vector_decode_and_decompress-sc_error.ensures.checked refl).1 in
+  let mc = mc-iff P n (take cb src) pm.0 (ltcb ∙ ecb) (bytes-take cb src known.ranges.pb_src-items) in
+  ( ( λ q. absurd (ne q)
+    , λ acc.
+        let a = and-true (modulus_check P (slice src 0 (384 * k P)))
+          (Encaps_KeyCheck P (slice src (384 * k P) (384 * k P + 32)) && Decaps_KeyCheck P src) acc in
+        let mcB : modulus_check P (take cb src) ≡ true = ap (λ m. modulus_check P (take m src)) cbk ∙ a.0 in
+        absurd (ne (chk (λ i hi t ht.
+          subst (λ B. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329) (sym dsrc)
+            (mc.0 mcB i (omega (hi, lt2)) t ht))))
+    )
+  , λ q. absurd (ne q)
+  )
+
+pub key_set_value-returns-then-not-eq-2-clause-decapsulation_key {𝓁} :
+  key_set_value-returns-then-not-eq-2-clause-decapsulation_key-goal {𝓁}
+key_set_value-returns-then-not-eq-2-clause-decapsulation_key known fmt ls =
+  let key = known.args.pk_mlkem_key.old in
+  let P = set_of key in
+  let n = key.params.n_rows in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let pm = vp.9 in
+  let src = known.args.pb_src.now in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  let cbk : cb ≡ 384 * k P = ecb ∙ ap (λ x. 384 * x) pm.0 in
+  let E0 = key.encoded_t in
+  let Tb = take cb (drop cb src) in
+  let lTb : length Tb ≡ cb = length-take_of_le cb (drop cb src) (omega (ls, ecb, length-drop cb src)) in
+  let pc : known.pb_curr.result ≡ cb = known.pb_curr.is ∙ omega in
+  let part : known.index-in-DecapsulationKey-4.result.now ≡ Tb =
+    known.index-in-DecapsulationKey-4.ensures.value ∙ ap (λ m. drop m (take (m + cb) src)) pc ∙ mid src cb cb in
+  let E1 : known.borrow-index-in-DecapsulationKey.new ≡ Tb ++ drop cb E0 =
+    lend0 E0 known.borrow-index-in-DecapsulationKey.new known.index-in-DecapsulationKey-3.result.new Tb cb
+      known.index-in-DecapsulationKey-3.ensures.value.1 (known.copy_from_slice-in-DecapsulationKey.ensures.value ∙ part) in
+  let dsrc : known.index-in-DecapsulationKey-5.result.now ≡ Tb =
+    known.index-in-DecapsulationKey-5.ensures.value ∙ ap (take cb) E1 ∙ front0 Tb (drop cb E0) cb lTb in
+  let lt6 : length known.index-in-DecapsulationKey-6.result.old ≡ n =
+    ap length known.index-in-DecapsulationKey-6.ensures.value.0 ∙ length-take_of_le n key.t (omega (vp.1, known.ranges.pk_mlkem_key-t-length)) in
+  let sc = known.vector_decode_and_decompress-sc_error-in-DecapsulationKey.result in
+  let ne : (sc ≡ common-Error.NoError) → ⊥ =
+    λ q. grind_qf only (known.eq-in-DecapsulationKey.ensures.value, known.if-not-eq-in-DecapsulationKey.is, q) in
+  let chk = (known.vector_decode_and_decompress-sc_error-in-DecapsulationKey.ensures.checked refl).1 in
+  let mc = mc-iff P n Tb pm.0 (lTb ∙ ecb) (bytes-take cb (drop cb src) (bytes-drop cb src known.ranges.pb_src-items)) in
+  ( ( λ q. absurd (ne q)
+    , λ acc.
+        let a = and-true (modulus_check P (slice src 0 (384 * k P)))
+          (Encaps_KeyCheck P (slice src (384 * k P) (384 * k P + 32)) && Decaps_KeyCheck P src) acc in
+        let b = and-true (Encaps_KeyCheck P (slice src (384 * k P) (384 * k P + 32))) (Decaps_KeyCheck P src) a.1 in
+        let mcB : modulus_check P Tb ≡ true =
+          ap (λ m. modulus_check P (take m (drop m src))) cbk
+            ∙ ap (modulus_check P) (sym (ek-in-dk src (384 * k P)))
+            ∙ sym (ekc-eq P (slice src (384 * k P) (384 * k P + 32))) ∙ b.0 in
+        absurd (ne (chk (λ i hi t ht.
+          subst (λ B. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329) (sym dsrc)
+            (mc.0 mcB i (omega (hi, lt6)) t ht))))
+    )
+  , λ q. absurd (ne q)
+  )
+
+-- What the dk import reads before its hash check: ŝ's 384k bytes, t̂'s, ρ, and the stored hash.
+pub key_set_value-returns-then-not-const_time_slices_equal-clause-decapsulation_key {𝓁} :
+  key_set_value-returns-then-not-const_time_slices_equal-clause-decapsulation_key-goal {𝓁}
+unfolding Decaps_KeyCheck
+key_set_value-returns-then-not-const_time_slices_equal-clause-decapsulation_key known fmt ls =
+  let key = known.args.pk_mlkem_key.old in
+  let P = set_of key in
+  let n = key.params.n_rows in
+  let vp = known.ranges.pk_mlkem_key-invariant.valid in
+  let pm = vp.9 in
+  let src = known.args.pb_src.now in
+  let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+  let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+  let cbk : cb ≡ 384 * k P = ecb ∙ ap (λ x. 384 * x) pm.0 in
+  let E0 = key.encoded_t in
+  let Tb = take cb (drop cb src) in
+  let lTb : length Tb ≡ cb = length-take_of_le cb (drop cb src) (omega (ls, ecb, length-drop cb src)) in
+  let pc : known.pb_curr.result ≡ cb = known.pb_curr.is ∙ omega in
+  let part : known.index-in-DecapsulationKey-4.result.now ≡ Tb =
+    known.index-in-DecapsulationKey-4.ensures.value ∙ ap (λ m. drop m (take (m + cb) src)) pc ∙ mid src cb cb in
+  let E1 : known.borrow-index-in-DecapsulationKey.new ≡ Tb ++ drop cb E0 =
+    lend0 E0 known.borrow-index-in-DecapsulationKey.new known.index-in-DecapsulationKey-3.result.new Tb cb
+      known.index-in-DecapsulationKey-3.ensures.value.1 (known.copy_from_slice-in-DecapsulationKey.ensures.value ∙ part) in
+  let a10 : known.index-in-DecapsulationKey-10.result.now ≡ Tb =
+    known.index-in-DecapsulationKey-10.ensures.value ∙ ap (take cb) E1 ∙ front0 Tb (drop cb E0) cb lTb in
+  let lρ : known.len-l-in-DecapsulationKey.result ≡ 32 = known.len-l-in-DecapsulationKey.ensures.value ∙ known.ranges.pk_mlkem_key-public_seed-length in
+  let pc2 : known.pb_curr-2.result ≡ cb + cb = known.pb_curr-2.is ∙ omega pc in
+  let ρ' : known.borrow-copy_from_slice-in-DecapsulationKey.new ≡ take 32 (drop (cb + cb) src) =
+    known.copy_from_slice-in-DecapsulationKey-2.ensures.value ∙ known.index-in-DecapsulationKey-7.ensures.value
+      ∙ ap₂ (λ a d. drop a (take (a + d) src)) pc2 lρ ∙ mid src (cb + cb) 32 in
+  let ekp = take (cb + 32) (drop cb src) in
+  let hv : known.borrow-hash_h-in-DecapsulationKey.new ≡ H ekp =
+    known.hash_h.ensures.value ∙ ap₂ (λ a c. H (a ++ c)) a10 ρ' ∙ ap H (ek-split src cb) in
+  let lρ2 : known.len-in-DecapsulationKey-2.result ≡ 32 =
+    known.len-in-DecapsulationKey-2.ensures.value ∙ ap length (ρ' ∙ refl)
+      ∙ length-take_of_le 32 (drop (cb + cb) src) (omega (ls, ecb, length-drop (cb + cb) src)) in
+  let pc3 : known.pb_curr-3.result ≡ cb + cb + 32 = known.pb_curr-3.is ∙ omega (pc2, lρ2) in
+  let lh : known.len-l-in-DecapsulationKey-2.result ≡ 32 =
+    known.len-l-in-DecapsulationKey-2.ensures.value ∙ known.ranges-returned-pk_mlkem_key-encaps_key_hash.pk_mlkem_key-encaps_key_hash-length in
+  let bv : known.index-in-DecapsulationKey-11.result.now ≡ take 32 (drop (cb + cb + 32) src) =
+    known.index-in-DecapsulationKey-11.ensures.value ∙ ap₂ (λ a d. drop a (take (a + d) src)) pc3 lh ∙ mid src (cb + cb + 32) 32 in
+  let differ : (known.const_time_slices_equal.result ≡ true) → ⊥ = λ t. grind_qf only (t, known.if-not-const_time_slices_equal.is) in
+  ( ( λ q. absurd (grind_qf only (q))
+    , λ acc.
+        let a = and-true (modulus_check P (slice src 0 (384 * k P)))
+          (Encaps_KeyCheck P (slice src (384 * k P) (384 * k P + 32)) && Decaps_KeyCheck P src) acc in
+        let b = and-true (Encaps_KeyCheck P (slice src (384 * k P) (384 * k P + 32))) (Decaps_KeyCheck P src) a.1 in
+        let hk : H (slice src (384 * k P) (384 * k P + 32)) ≡ slice src (768 * k P + 32) 32 =
+          bytes_eq-true (H (slice src (384 * k P) (384 * k P + 32))) (slice src (768 * k P + 32) 32) b.1 in
+        let same : known.borrow-hash_h-in-DecapsulationKey.new ≡ known.index-in-DecapsulationKey-11.result.now =
+          hv ∙ ap (λ m. H (take (m + 32) (drop m src))) cbk ∙ hk
+            ∙ ap (λ m. take 32 (drop m src)) (let e : 768 * k P + 32 ≡ cb + cb + 32 = omega cbk in e) ∙ sym bv in
+        absurd (differ (known.const_time_slices_equal.ensures.value.1 same))
+    )
+  , λ q. absurd (grind_qf only (q))
+  )
+
+-- The key's model depends only on these fields.
+pub ek_ready-congr : (x : KeyValue) (ek : List ℕ) (pr : InternalParams) (t a : List PolyElementValue) (h : List ℕ)
+  → x.params ≡ pr → x.t ≡ t → x.a_transpose ≡ a → x.encaps_key_hash ≡ h
+  → (polys (take pr.n_rows t) ≡ vec_ByteDecode pr.n_rows 12 (slice ek 0 (384 * pr.n_rows)))
+  → (matrix pr.n_rows (take (pr.n_rows * pr.n_rows) a) ≡ transpose pr.n_rows (SampleMatrix pr.n_rows (slice ek (384 * pr.n_rows) 32)))
+  → (h ≡ H ek)
+  → ek_ready x ek
+ek_ready-congr x ek pr t a h ep et ea eh p0 p1 p2 = rw (ep, et, ea, eh) (p0, p1, p2)
+
+-- The bytes [a, a + d) of src, as a RefSlice of `&src[a..a + d]` picks them, once a and d are known.
+pub picked : (src part : List ℕ) (a a' d d' : ℕ) → part ≡ drop a (take (a + d) src) → a ≡ a' → d ≡ d'
+  → part ≡ take d' (drop a' src)
+picked src part a a' d d' p ea ed = p ∙ ap₂ (λ x y. drop x (take (x + y) src)) ea ed ∙ mid src a' d'
+
+pub key_set_value-returns-clause-encapsulation_key {𝓁} : key_set_value-returns-clause-encapsulation_key-goal {𝓁}
+key_set_value-returns-clause-encapsulation_key known fmt ls =
+  elim known.match-format.branch [
+    inl w ↦ absurd (grind_qf only (w.in-PrivateSeed.is, fmt))
+  | inr r ↦ elim r [
+      inl w ↦ absurd (grind_qf only (w.in-DecapsulationKey.is, fmt))
+    | inr w ↦
+        let key = known.args.pk_mlkem_key.old in
+        let E = known.end-pk_mlkem_key in
+        let P = set_of key in
+        let n = key.params.n_rows in
+        let vp = known.ranges.pk_mlkem_key-invariant.valid in
+        let pm = vp.9 in
+        let src = known.args.pb_src.now in
+        let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+        let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+        let cbk : cb ≡ 384 * k P = ecb ∙ ap (λ x. 384 * x) pm.0 in
+        let nn = n * n in
+        let lnn : nn ≤ 16 = mul-le-mul vp.1 vp.1 in
+        let E0 = key.encoded_t in
+        let tcb = take cb src in
+        let ltcb : length tcb ≡ cb = length-take_of_le cb src (omega (ls, ecb)) in
+        let Enew : w.borrow-index-in-EncapsulationKey.new ≡ tcb ++ drop cb E0 =
+          lend0 E0 w.borrow-index-in-EncapsulationKey.new w.index-in-EncapsulationKey.result.new tcb cb
+            w.index-in-EncapsulationKey.ensures.value.1
+            (w.copy_from_slice-in-EncapsulationKey.ensures.value ∙ w.index-in-EncapsulationKey-2.ensures.value
+              ∙ ap (λ m. take m src) (let e : 0 + cb ≡ cb = omega in e)) in
+        let dsrc : w.index-in-EncapsulationKey-3.result.now ≡ tcb =
+          w.index-in-EncapsulationKey-3.ensures.value ∙ ap (take cb) Enew ∙ front0 tcb (drop cb E0) cb ltcb in
+        let lt4 : length w.index-in-EncapsulationKey-4.result.old ≡ n =
+          ap length w.index-in-EncapsulationKey-4.ensures.value.0 ∙ length-take_of_le n key.t (omega (vp.1, known.ranges.pk_mlkem_key-t-length)) in
+        let sc = w.vector_decode_and_decompress-sc_error-in-EncapsulationKey.result in
+        let ok : sc ≡ common-Error.NoError =
+          grind_qf only (w.eq-in-EncapsulationKey.ensures.value, w.if-not-eq-in-EncapsulationKey.is) in
+        let dec = w.vector_decode_and_decompress-sc_error-in-EncapsulationKey.ensures in
+        let all = (dec.checked refl).0 ok in
+        let mc = mc-iff P n tcb pm.0 (ltcb ∙ ecb) (bytes-take cb src known.ranges.pb_src-items) in
+        let kc : Encaps_KeyCheck P src ≡ true =
+          ekc-eq P src ∙ ap (λ m. modulus_check P (take m src)) (sym cbk)
+            ∙ mc.1 (λ i hi t ht. subst (λ B. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329) dsrc
+                (all i (omega (hi, lt4)) t ht)) in
+        -- t̂
+        let Tnew : w.borrow-index-in-EncapsulationKey-2.new ≡ w.borrow.new ++ drop n key.t =
+          lend0 key.t w.borrow-index-in-EncapsulationKey-2.new w.index-in-EncapsulationKey-4.result.new w.borrow.new n
+            w.index-in-EncapsulationKey-4.ensures.value.1 w.end-value in
+        let lb : length w.borrow.new ≡ n = w.borrow.length ∙ lt4 in
+        let tv : polys (take n w.borrow-index-in-EncapsulationKey-2.new) ≡ vec_ByteDecode n 12 (slice src 0 (384 * n)) =
+          ap (λ l. polys (take n l)) Tnew ∙ ap polys (front0 w.borrow.new (drop n key.t) n lb)
+            ∙ dec.decoded refl ok ∙ ap₂ (λ m B. vec_ByteDecode m 12 B) lt4 (dsrc ∙ ap (λ m. take m src) ecb) in
+        -- ρ and Âᵀ
+        let lρ : w.len-l-in-EncapsulationKey.result ≡ 32 = w.len-l-in-EncapsulationKey.ensures.value ∙ known.ranges.pk_mlkem_key-public_seed-length in
+        let pc : w.pb_curr.result ≡ cb = w.pb_curr.is ∙ omega in
+        let ρv : w.borrow-copy_from_slice-in-EncapsulationKey.new ≡ take 32 (drop cb src) =
+          w.copy_from_slice-in-EncapsulationKey-2.ensures.value
+            ∙ picked src w.index-in-EncapsulationKey-5.result.now w.pb_curr.result cb w.len-l-in-EncapsulationKey.result 32
+                w.index-in-EncapsulationKey-5.ensures.value pc lρ in
+        let A0 = key.a_transpose in
+        let l6 : length w.index-in-EncapsulationKey-6.result.old ≡ nn =
+          ap length w.index-in-EncapsulationKey-6.ensures.value.0 ∙ length-take_of_le nn A0 (omega (lnn, known.ranges.pk_mlkem_key-a_transpose-length)) in
+        let A3 : w.borrow-index-in-EncapsulationKey-3.new ≡ w.borrow-2.new ++ drop nn A0 =
+          lend0 A0 w.borrow-index-in-EncapsulationKey-3.new w.index-in-EncapsulationKey-6.result.new w.borrow-2.new nn
+            w.index-in-EncapsulationKey-6.ensures.value.1 w.end-value-2 in
+        let lb2 : length w.borrow-2.new ≡ nn = w.borrow-2.length ∙ l6 in
+        let i7 : w.index-in-EncapsulationKey-7.result.old ≡ w.borrow-2.new =
+          w.index-in-EncapsulationKey-7.ensures.value.0 ∙ ap (take nn) A3 ∙ front0 w.borrow-2.new (drop nn A0) nn lb2 in
+        let A4 : w.borrow-index-in-EncapsulationKey-4.new ≡ w.borrow-3.new ++ drop nn w.borrow-index-in-EncapsulationKey-3.new =
+          lend0 w.borrow-index-in-EncapsulationKey-3.new w.borrow-index-in-EncapsulationKey-4.new w.index-in-EncapsulationKey-7.result.new
+            w.borrow-3.new nn w.index-in-EncapsulationKey-7.ensures.value.1 w.end-value-3 in
+        let lb3 : length w.borrow-3.new ≡ nn = w.borrow-3.length ∙ ap length i7 ∙ lb2 in
+        let mv : matrix n (take nn w.borrow-index-in-EncapsulationKey-4.new) ≡ transpose n (SampleMatrix n (slice src (384 * n) 32)) =
+          ap (λ l. matrix n (take nn l)) A4 ∙ ap (matrix n) (front0 w.borrow-3.new (drop nn w.borrow-index-in-EncapsulationKey-3.new) nn lb3)
+            ∙ w.matrix_transpose-in-EncapsulationKey.ensures.value
+            ∙ ap (λ l. transpose n (matrix n l)) i7
+            ∙ ap (transpose n) w.key_expand_public_matrix_from_public_seed-in-EncapsulationKey.ensures.value
+            ∙ ap (λ l. transpose n (SampleMatrix n l)) (ρv ∙ ap (λ m. take 32 (drop m src)) ecb) in
+        -- H(ek)
+        let hv : w.borrow-hash_h-in-EncapsulationKey-2.new ≡ H src =
+          w.hash_h-in-EncapsulationKey.ensures.value
+            ∙ ap₂ (λ a c. H (a ++ c)) (w.index-in-EncapsulationKey-8.ensures.value ∙ ap (take cb) Enew ∙ front0 tcb (drop cb E0) cb ltcb) ρv
+            ∙ ap H (sym (take-add cb 32 src) ∙ take_of_length-le src {i = cb + 32} (omega (ls, ecb))) in
+        ( (λ q. kc, λ q. refl)
+        , λ q. ek_ready-congr known.args.pk_mlkem_key.new src key.params w.borrow-index-in-EncapsulationKey-2.new
+            w.borrow-index-in-EncapsulationKey-4.new w.borrow-hash_h-in-EncapsulationKey-2.new
+            (ap (λ x. x.params) E ∙ w.pk_mlkem_key-params-is) (ap (λ x. x.t) E ∙ w.pk_mlkem_key-t-is)
+            (ap (λ x. x.a_transpose) E ∙ w.pk_mlkem_key-a_transpose-is)
+            (ap (λ x. x.encaps_key_hash) E ∙ w.pk_mlkem_key-encaps_key_hash-is)
+            tv mv hv
+        )
+    ]
+  ]
+
+pub generated-congr : (x y : KeyValue) (d z : List ℕ)
+  → x.params ≡ y.params → x.encoded_t ≡ y.encoded_t → x.public_seed ≡ y.public_seed → x.s ≡ y.s
+  → x.encaps_key_hash ≡ y.encaps_key_hash → x.private_random ≡ y.private_random
+  → generated y d z → generated x d z
+generated-congr x y d z e1 e2 e3 e4 e5 e6 g = rw (e1, e2, e3, e4, e5, e6) g
+
+pub key_set_value-returns-clause-seed {𝓁} : key_set_value-returns-clause-seed-goal {𝓁}
+key_set_value-returns-clause-seed known fmt ls =
+  elim known.match-format.branch [
+    inl w ↦
+      let src = known.args.pb_src.now in
+      let E = known.end-pk_mlkem_key in
+      let K2 = w.borrow-key_expand_from_private_seed-in-PrivateSeed.new in
+      let fr = w.key_expand_from_private_seed.ensures.frame in
+      let l32 : w.len-l.result ≡ 32 = w.len-l.ensures.value ∙ known.ranges.pk_mlkem_key-private_seed-length in
+      let dv : w.borrow-copy_from_slice.new ≡ take 32 src =
+        w.copy_from_slice.ensures.value ∙ w.index.ensures.value ∙ ap (λ m. take m src) l32 in
+      let pc : w.pb_curr.result ≡ 32 = w.pb_curr.is ∙ omega l32 in
+      let lz : w.len-l-in-PrivateSeed.result ≡ 32 = w.len-l-in-PrivateSeed.ensures.value ∙ known.ranges.pk_mlkem_key-private_random-length in
+      let zv : w.borrow-copy_from_slice-in-PrivateSeed.new ≡ drop 32 src =
+        w.copy_from_slice-in-PrivateSeed.ensures.value
+          ∙ picked src w.index-in-PrivateSeed.result.now w.pb_curr.result 32 w.len-l-in-PrivateSeed.result 32
+              w.index-in-PrivateSeed.ensures.value pc lz
+          ∙ take_of_length-le (drop 32 src) {i = 32} (omega (ls, length-drop 32 src)) in
+      ( refl
+      , ap (λ x. x.has_private_key) E ∙ w.pk_mlkem_key-has_private_key-is ∙ fr.1
+      , generated-congr known.args.pk_mlkem_key.new K2 (take 32 src) (drop 32 src)
+          (ap (λ x. x.params) E ∙ w.pk_mlkem_key-params-is) (ap (λ x. x.encoded_t) E ∙ w.pk_mlkem_key-encoded_t-is)
+          (ap (λ x. x.public_seed) E ∙ w.pk_mlkem_key-public_seed-is) (ap (λ x. x.s) E ∙ w.pk_mlkem_key-s-is)
+          (ap (λ x. x.encaps_key_hash) E ∙ w.pk_mlkem_key-encaps_key_hash-is)
+          (ap (λ x. x.private_random) E ∙ w.pk_mlkem_key-private_random-is)
+          (subst (λ d. generated K2 d (drop 32 src)) dv (subst (λ z. generated K2 w.borrow-copy_from_slice.new z) zv
+            w.key_expand_from_private_seed.ensures.generated))
+      )
+  | inr r ↦ elim r [
+      inl w ↦ absurd (grind_qf only (w.in-DecapsulationKey.is, fmt))
+    | inr w ↦ absurd (grind_qf only (w.in-EncapsulationKey.is, fmt))
+    ]
+  ]
+
+pub dk_ready-congr : (x : KeyValue) (dk : List ℕ) (pr : InternalParams) (s : List PolyElementValue) (h z : List ℕ)
+  → x.params ≡ pr → x.s ≡ s → x.encaps_key_hash ≡ h → x.private_random ≡ z
+  → ek_ready x (slice dk (384 * pr.n_rows) (384 * pr.n_rows + 32))
+  → (polys (take pr.n_rows s) ≡ vec_ByteDecode pr.n_rows 12 (slice dk 0 (384 * pr.n_rows)))
+  → (h ≡ slice dk (768 * pr.n_rows + 32) 32)
+  → (z ≡ slice dk (768 * pr.n_rows + 64) 32)
+  → dk_ready x dk
+dk_ready-congr x dk pr s h z ep es eh ez a b c d =
+  let en : x.params.n_rows ≡ pr.n_rows = ap (λ p. p.n_rows) ep in
+  ( subst (λ m. ek_ready x (slice dk (384 * m) (384 * m + 32))) (sym en) a
+  , rw (en, es) b
+  , rw (en, eh) c
+  , rw (en, ez) d
+  )
+
+pub dkc-eq : (P : ParameterSet) (dk : List ℕ)
+  → Decaps_KeyCheck P dk ≡ bytes_eq (H (slice dk (384 * k P) (384 * k P + 32))) (slice dk (768 * k P + 32) 32)
+unfolding Decaps_KeyCheck
+dkc-eq P dk = refl
+
+pub key_set_value-returns-clause-decapsulation_key {𝓁} : key_set_value-returns-clause-decapsulation_key-goal {𝓁}
+key_set_value-returns-clause-decapsulation_key known fmt ls =
+  elim known.match-format.branch [
+    inl w ↦ absurd (grind_qf only (w.in-PrivateSeed.is, fmt))
+  | inr r ↦ elim r [
+      inl w ↦
+        let key = known.args.pk_mlkem_key.old in
+        let key' = known.args.pk_mlkem_key.new in
+        let E = known.end-pk_mlkem_key in
+        let P = set_of key in
+        let n = key.params.n_rows in
+        let vp = known.ranges.pk_mlkem_key-invariant.valid in
+        let pm = vp.9 in
+        let src = known.args.pb_src.now in
+        let ok8 = known.ranges.pb_src-items in
+        let cb = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.result in
+        let ecb : cb ≡ 384 * n = known.sizeof_encoded_uncompressed_vector-cb_encoded_vector.ensures.value in
+        let cbk : cb ≡ 384 * k P = ecb ∙ ap (λ x. 384 * x) pm.0 in
+        let nn = n * n in
+        let lnn : nn ≤ 16 = mul-le-mul vp.1 vp.1 in
+        let eparams : key'.params ≡ key.params = ap (λ x. x.params) E ∙ w.pk_mlkem_key-params-is in
+        -- ŝ
+        let tcb = take cb src in
+        let ltcb : length tcb ≡ cb = length-take_of_le cb src (omega (ls, ecb)) in
+        let d1 : w.index-in-DecapsulationKey.result.now ≡ tcb =
+          w.index-in-DecapsulationKey.ensures.value ∙ ap (λ m. take m src) (let e : 0 + cb ≡ cb = omega in e) in
+        let lt2 : length w.index-in-DecapsulationKey-2.result.old ≡ n =
+          ap length w.index-in-DecapsulationKey-2.ensures.value.0 ∙ length-take_of_le n key.s (omega (vp.1, known.ranges.pk_mlkem_key-s-length)) in
+        let ok1 : w.vector_decode_and_decompress-sc_error.result ≡ common-Error.NoError =
+          grind_qf only (w.eq.ensures.value, w.if-not-eq.is) in
+        let dec1 = w.vector_decode_and_decompress-sc_error.ensures in
+        let mc1 = mc-iff P n tcb pm.0 (ltcb ∙ ecb) (bytes-take cb src ok8) in
+        let s_ok : modulus_check P (slice src 0 (384 * k P)) ≡ true =
+          ap (λ m. modulus_check P (take m src)) (sym cbk)
+            ∙ mc1.1 (λ i hi t ht. subst (λ B. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329) d1
+                ((dec1.checked refl).0 ok1 i (omega (hi, lt2)) t ht)) in
+        let Snew : w.borrow-index.new ≡ w.borrow.new ++ drop n key.s =
+          lend0 key.s w.borrow-index.new w.index-in-DecapsulationKey-2.result.new w.borrow.new n
+            w.index-in-DecapsulationKey-2.ensures.value.1 w.end-value in
+        let sv : polys (take n w.borrow-index.new) ≡ vec_ByteDecode n 12 (slice src 0 (384 * n)) =
+          ap (λ l. polys (take n l)) Snew ∙ ap polys (front0 w.borrow.new (drop n key.s) n (w.borrow.length ∙ lt2))
+            ∙ dec1.decoded refl ok1 ∙ ap₂ (λ m B. vec_ByteDecode m 12 B) lt2 (d1 ∙ ap (λ m. take m src) ecb) in
+        -- t̂
+        let E0 = key.encoded_t in
+        let Tb = take cb (drop cb src) in
+        let lTb : length Tb ≡ cb = length-take_of_le cb (drop cb src) (omega (ls, ecb, length-drop cb src)) in
+        let pc : w.pb_curr.result ≡ cb = w.pb_curr.is ∙ omega in
+        let part : w.index-in-DecapsulationKey-4.result.now ≡ Tb =
+          w.index-in-DecapsulationKey-4.ensures.value ∙ ap (λ m. drop m (take (m + cb) src)) pc ∙ mid src cb cb in
+        let E1 : w.borrow-index-in-DecapsulationKey.new ≡ Tb ++ drop cb E0 =
+          lend0 E0 w.borrow-index-in-DecapsulationKey.new w.index-in-DecapsulationKey-3.result.new Tb cb
+            w.index-in-DecapsulationKey-3.ensures.value.1 (w.copy_from_slice-in-DecapsulationKey.ensures.value ∙ part) in
+        let tb1 : take cb w.borrow-index-in-DecapsulationKey.new ≡ Tb = ap (take cb) E1 ∙ front0 Tb (drop cb E0) cb lTb in
+        let d5 : w.index-in-DecapsulationKey-5.result.now ≡ Tb = w.index-in-DecapsulationKey-5.ensures.value ∙ tb1 in
+        let lt6 : length w.index-in-DecapsulationKey-6.result.old ≡ n =
+          ap length w.index-in-DecapsulationKey-6.ensures.value.0 ∙ length-take_of_le n key.t (omega (vp.1, known.ranges.pk_mlkem_key-t-length)) in
+        let ok2 : w.vector_decode_and_decompress-sc_error-in-DecapsulationKey.result ≡ common-Error.NoError =
+          grind_qf only (w.eq-in-DecapsulationKey.ensures.value, w.if-not-eq-in-DecapsulationKey.is) in
+        let dec2 = w.vector_decode_and_decompress-sc_error-in-DecapsulationKey.ensures in
+        let mc2 = mc-iff P n Tb pm.0 (lTb ∙ ecb) (bytes-take cb (drop cb src) (bytes-drop cb src ok8)) in
+        let ekp = slice src (384 * k P) (384 * k P + 32) in
+        let t_ok : Encaps_KeyCheck P ekp ≡ true =
+          ekc-eq P ekp ∙ ap (modulus_check P) (ek-in-dk src (384 * k P)) ∙ ap (λ m. modulus_check P (take m (drop m src))) (sym cbk)
+            ∙ mc2.1 (λ i hi t ht. subst (λ B. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329) d5
+                ((dec2.checked refl).0 ok2 i (omega (hi, lt6)) t ht)) in
+        let Tnew : w.borrow-index-in-DecapsulationKey-2.new ≡ w.borrow-2.new ++ drop n key.t =
+          lend0 key.t w.borrow-index-in-DecapsulationKey-2.new w.index-in-DecapsulationKey-6.result.new w.borrow-2.new n
+            w.index-in-DecapsulationKey-6.ensures.value.1 w.end-value-2 in
+        let ekpn : ekp ≡ take (cb + 32) (drop cb src) = ap (λ m. take (m + 32) (drop m src)) (sym cbk) in
+        let tv : polys (take n w.borrow-index-in-DecapsulationKey-2.new) ≡ vec_ByteDecode n 12 (slice ekp 0 (384 * n)) =
+          ap (λ l. polys (take n l)) Tnew ∙ ap polys (front0 w.borrow-2.new (drop n key.t) n (w.borrow-2.length ∙ lt6))
+            ∙ dec2.decoded refl ok2 ∙ ap₂ (λ m B. vec_ByteDecode m 12 B) lt6 d5
+            ∙ ap (vec_ByteDecode n 12) (sym (ek-in-dk src cb) ∙ ap (λ l. take cb l) (sym ekpn) ∙ ap (λ m. take m ekp) ecb) in
+        -- ρ and Âᵀ
+        let lρ : w.len-l-in-DecapsulationKey.result ≡ 32 = w.len-l-in-DecapsulationKey.ensures.value ∙ known.ranges.pk_mlkem_key-public_seed-length in
+        let pc2 : w.pb_curr-2.result ≡ cb + cb = w.pb_curr-2.is ∙ omega pc in
+        let ρv : w.borrow-copy_from_slice-in-DecapsulationKey.new ≡ take 32 (drop (cb + cb) src) =
+          w.copy_from_slice-in-DecapsulationKey-2.ensures.value
+            ∙ picked src w.index-in-DecapsulationKey-7.result.now w.pb_curr-2.result (cb + cb) w.len-l-in-DecapsulationKey.result 32
+                w.index-in-DecapsulationKey-7.ensures.value pc2 lρ in
+        let ρek : take 32 (drop (cb + cb) src) ≡ slice ekp (384 * n) 32 =
+          ap (take 32) (sym (drop-drop cb cb src))
+            ∙ sym (ap (take 32) (drop-take cb (cb + 32) (drop cb src)) ∙ take-take 32 (cb + 32 - cb) (drop cb (drop cb src))
+                ∙ ap (λ m. take m (drop cb (drop cb src))) (let e : min 32 (cb + 32 - cb) ≡ 32 = omega in e))
+            ∙ ap (λ l. take 32 (drop cb l)) (sym ekpn) ∙ ap (λ m. take 32 (drop m ekp)) ecb in
+        let A0 = key.a_transpose in
+        let l8 : length w.index-in-DecapsulationKey-8.result.old ≡ nn =
+          ap length w.index-in-DecapsulationKey-8.ensures.value.0 ∙ length-take_of_le nn A0 (omega (lnn, known.ranges.pk_mlkem_key-a_transpose-length)) in
+        let A3 : w.borrow-index-in-DecapsulationKey-3.new ≡ w.borrow-3.new ++ drop nn A0 =
+          lend0 A0 w.borrow-index-in-DecapsulationKey-3.new w.index-in-DecapsulationKey-8.result.new w.borrow-3.new nn
+            w.index-in-DecapsulationKey-8.ensures.value.1 w.end-value-3 in
+        let lb3 : length w.borrow-3.new ≡ nn = w.borrow-3.length ∙ l8 in
+        let i9 : w.index-in-DecapsulationKey-9.result.old ≡ w.borrow-3.new =
+          w.index-in-DecapsulationKey-9.ensures.value.0 ∙ ap (take nn) A3 ∙ front0 w.borrow-3.new (drop nn A0) nn lb3 in
+        let A4 : w.borrow-index-in-DecapsulationKey-4.new ≡ w.borrow-4.new ++ drop nn w.borrow-index-in-DecapsulationKey-3.new =
+          lend0 w.borrow-index-in-DecapsulationKey-3.new w.borrow-index-in-DecapsulationKey-4.new w.index-in-DecapsulationKey-9.result.new
+            w.borrow-4.new nn w.index-in-DecapsulationKey-9.ensures.value.1 w.end-value-4 in
+        let lb4 : length w.borrow-4.new ≡ nn = w.borrow-4.length ∙ ap length i9 ∙ lb3 in
+        let mv : matrix n (take nn w.borrow-index-in-DecapsulationKey-4.new) ≡ transpose n (SampleMatrix n (slice ekp (384 * n) 32)) =
+          ap (λ l. matrix n (take nn l)) A4 ∙ ap (matrix n) (front0 w.borrow-4.new (drop nn w.borrow-index-in-DecapsulationKey-3.new) nn lb4)
+            ∙ w.matrix_transpose.ensures.value
+            ∙ ap (λ l. transpose n (matrix n l)) i9
+            ∙ ap (transpose n) w.key_expand_public_matrix_from_public_seed.ensures.value
+            ∙ ap (λ l. transpose n (SampleMatrix n l)) (ρv ∙ ρek) in
+        -- H(ek), and the hash check
+        let hv : w.borrow-hash_h-in-DecapsulationKey.new ≡ H ekp =
+          w.hash_h.ensures.value ∙ ap₂ (λ a c. H (a ++ c)) (w.index-in-DecapsulationKey-10.ensures.value ∙ tb1) ρv
+            ∙ ap H (ek-split src cb ∙ sym ekpn) in
+        let lρ2 : w.len-in-DecapsulationKey-2.result ≡ 32 =
+          w.len-in-DecapsulationKey-2.ensures.value ∙ ap length ρv
+            ∙ length-take_of_le 32 (drop (cb + cb) src) (omega (ls, ecb, length-drop (cb + cb) src)) in
+        let pc3 : w.pb_curr-3.result ≡ cb + cb + 32 = w.pb_curr-3.is ∙ omega (pc2, lρ2) in
+        let lh : w.len-l-in-DecapsulationKey-2.result ≡ 32 =
+          w.len-l-in-DecapsulationKey-2.ensures.value ∙ w.ranges-returned-pk_mlkem_key-encaps_key_hash.pk_mlkem_key-encaps_key_hash-length in
+        let bv : w.index-in-DecapsulationKey-11.result.now ≡ take 32 (drop (cb + cb + 32) src) =
+          picked src w.index-in-DecapsulationKey-11.result.now w.pb_curr-3.result (cb + cb + 32) w.len-l-in-DecapsulationKey-2.result 32
+            w.index-in-DecapsulationKey-11.ensures.value pc3 lh in
+        let same : w.borrow-hash_h-in-DecapsulationKey.new ≡ w.index-in-DecapsulationKey-11.result.now =
+          w.const_time_slices_equal.ensures.value.0 w.if-not-const_time_slices_equal.is in
+        let hslice : take 32 (drop (cb + cb + 32) src) ≡ slice src (768 * k P + 32) 32 =
+          ap (λ m. take 32 (drop m src)) (let e : cb + cb + 32 ≡ 768 * k P + 32 = omega cbk in e) in
+        let h_ok : Decaps_KeyCheck P src ≡ true =
+          dkc-eq P src ∙ ap (λ x. bytes_eq x (slice src (768 * k P + 32) 32)) (sym hv ∙ same ∙ bv ∙ hslice)
+            ∙ bytes_eq-refl (slice src (768 * k P + 32) 32) in
+        -- z
+        let lh2 : w.len-in-DecapsulationKey-3.result ≡ 32 =
+          w.len-in-DecapsulationKey-3.ensures.value ∙ w.ranges-returned-pk_mlkem_key-encaps_key_hash.pk_mlkem_key-encaps_key_hash-length in
+        let pc4 : w.pb_curr-4.result ≡ cb + cb + 64 = w.pb_curr-4.is ∙ omega (pc3, lh2) in
+        let lz : w.len-l-in-DecapsulationKey-3.result ≡ 32 = w.len-l-in-DecapsulationKey-3.ensures.value ∙ known.ranges.pk_mlkem_key-private_random-length in
+        let zv : w.borrow-copy_from_slice-in-DecapsulationKey-2.new ≡ take 32 (drop (cb + cb + 64) src) =
+          w.copy_from_slice-in-DecapsulationKey-3.ensures.value
+            ∙ picked src w.index-in-DecapsulationKey-12.result.now w.pb_curr-4.result (cb + cb + 64) w.len-l-in-DecapsulationKey-3.result 32
+                w.index-in-DecapsulationKey-12.ensures.value pc4 lz in
+        let acc : dk_accepted P src ≡ true = rw (s_ok, t_ok, h_ok) refl in
+        let kp' = key'.params in
+        ( (λ q. acc, λ q. refl)
+        , λ q.
+            ( dk_ready-congr key' src key.params w.borrow-index.new w.borrow-hash_h-in-DecapsulationKey.new
+                w.borrow-copy_from_slice-in-DecapsulationKey-2.new eparams
+                (ap (λ x. x.s) E ∙ w.pk_mlkem_key-s-is)
+                (ap (λ x. x.encaps_key_hash) E ∙ w.pk_mlkem_key-encaps_key_hash-is)
+                (ap (λ x. x.private_random) E ∙ w.pk_mlkem_key-private_random-is)
+                (ek_ready-congr key' (slice src (384 * n) (384 * n + 32)) key.params w.borrow-index-in-DecapsulationKey-2.new
+                    w.borrow-index-in-DecapsulationKey-4.new w.borrow-hash_h-in-DecapsulationKey.new
+                    eparams (ap (λ x. x.t) E ∙ w.pk_mlkem_key-t-is)
+                    (ap (λ x. x.a_transpose) E ∙ w.pk_mlkem_key-a_transpose-is)
+                    (ap (λ x. x.encaps_key_hash) E ∙ w.pk_mlkem_key-encaps_key_hash-is)
+                    (subst (λ e. polys (take n w.borrow-index-in-DecapsulationKey-2.new) ≡ vec_ByteDecode n 12 (slice e 0 (384 * n)))
+                      (ap (λ m. slice src m (m + 32)) (sym cbk ∙ ecb)) tv)
+                    (subst (λ e. matrix n (take nn w.borrow-index-in-DecapsulationKey-4.new) ≡ transpose n (SampleMatrix n (slice e (384 * n) 32)))
+                      (ap (λ m. slice src m (m + 32)) (sym cbk ∙ ecb)) mv)
+                    (hv ∙ ap (λ m. H (slice src m (m + 32))) (sym cbk ∙ ecb)))
+                sv
+                (same ∙ bv ∙ ap (λ m. take 32 (drop m src)) (let e : cb + cb + 32 ≡ 768 * n + 32 = omega ecb in e))
+                (zv ∙ ap (λ m. take 32 (drop m src)) (let e : cb + cb + 64 ≡ 768 * n + 64 = omega ecb in e))
+            , ap (λ x. x.has_private_key) E ∙ w.pk_mlkem_key-has_private_key-is
+            )
+        )
+    | inr w ↦ absurd (grind_qf only (w.in-EncapsulationKey.is, fmt))
+    ]
+  ]

@@ -55,6 +55,7 @@ pub(crate) fn wipe_slice_u32(pb_dst: &mut [u32])
 /// every call (SymCrypt checks them at run time).
 pub(crate) fn const_time_slices_equal(a: &[u8], b: &[u8]) -> bool
     requires { length a.now ≡ length b.now }
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
 {
     const_time_slices_equal_impl(a, b)
 }
@@ -62,6 +63,7 @@ pub(crate) fn const_time_slices_equal(a: &[u8], b: &[u8]) -> bool
 #[inline(never)] // Prevent inlining to help ensure constant-time behavior
 fn const_time_slices_equal_impl(a: &[u8], b: &[u8]) -> bool
     requires { length a.now ≡ length b.now }
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
 {
     let len = a.len();
     let mut diff: u8 = 0;
@@ -89,6 +91,7 @@ fn const_time_slices_equal_impl(a: &[u8], b: &[u8]) -> bool
 /// Wrapper function for static-length arrays, with length equality enforced at compile time.
 pub(crate) fn const_time_array_copy(a: &[u8; 32], b: &mut [u8; 32], copy_size: u32)
     requires { copy_size ≤ 32 }
+    ensures { b.new ≡ take copy_size a.now ++ drop copy_size b.old }
 {
     const_time_slice_copy_impl(a.as_slice(), b.as_mut_slice(), copy_size);
 }
@@ -96,8 +99,9 @@ pub(crate) fn const_time_array_copy(a: &[u8; 32], b: &mut [u8; 32], copy_size: u
 #[inline(never)] // Prevent inlining to help ensure constant-time behavior
 fn const_time_slice_copy_impl(a: &[u8], b: &mut [u8], copy_size: u32)
     requires { length a.now ≡ length b.old }
-    requires { length a.now < 2 ^ 32 }
+    requires { length a.now < 2 ^ 31 }
     requires { copy_size ≤ length a.now }
+    ensures { b.new ≡ take copy_size a.now ++ drop copy_size b.old }
 {
     let len = a.len();
 

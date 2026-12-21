@@ -12,6 +12,11 @@ from Rattle.mlkem.types use key-PolyElement as PolyElementValue
 from std.List use map
 from Rattle.fips202.specs.Fips202 use of_fn
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
+from Rattle.mlkem.types use key-Key as KeyValue
+from Rattle.fips203.specs.Fips203 use
+    Decaps_KeyCheck, Encaps_KeyCheck, H, K_PKE_KeyGen, ML_KEM_1024, ML_KEM_768, PRF, ParameterSet, SampleMatrix, SampleNTT,
+    SamplePolyCBD, bytes_eq, dᵤ,
+    dᵥ, k, slice, transpose, vec_ByteDecode, vec_ByteEncode, η₁, η₂
 
 pub mod Hash
 pub from Hash use *
@@ -50,6 +55,16 @@ reduced xs = (i v : ℕ) → get_elem? xs i ≡ Some v → v < 3329
 abbrev pub all_zero : List ℕ → Type 0
 all_zero xs = (i v : ℕ) → get_elem? xs i ≡ Some v → v ≡ 0
 
+-- FIPS 203's parameter set of each of the code's (Table 2).
+abbrev pub fips_set : Params → ParameterSet
+fips_set p = elim p [ Params.MlKem768 ↦ ML_KEM_768 | Params.MlKem1024 ↦ ML_KEM_1024 ]
+
+-- The internal parameters are those of their parameter set: k, η₁, η₂, d_u and d_v.
+abbrev pub params_match : InternalParams → Type 0
+params_match p =
+    (p.n_rows ≡ k (fips_set p.params)) × (p.n_eta1 ≡ η₁ (fips_set p.params)) × (p.n_eta2 ≡ η₂)
+  × (p.n_bits_of_u ≡ dᵤ (fips_set p.params)) × (p.n_bits_of_v ≡ dᵥ (fips_set p.params))
+
 -- The parameter sets that the key supports: ML-KEM-768 and ML-KEM-1024. These are the facts
 -- that the code's bounds rest on; the ciphertext fits SIZEOF_MAX_CIPHERTEXT.
 abbrev pub valid_params : InternalParams → Type 0
@@ -57,6 +72,7 @@ valid_params p =
     (2 ≤ p.n_rows) × (p.n_rows ≤ 4) × (p.n_eta1 ≡ 2) × (p.n_eta2 ≡ 2)
   × (0 < p.n_bits_of_u) × (p.n_bits_of_u < 12) × (0 < p.n_bits_of_v) × (p.n_bits_of_v < 12)
   × (p.n_rows * p.n_bits_of_u * 32 + p.n_bits_of_v * 32 ≤ 1568)
+  × params_match p
 
 -- SymCrypt's get_result_size, as the debug_assert in `result` uses it.
 abbrev pub result_size : MlKemHashAlg → ℕ
@@ -102,6 +118,13 @@ digits_le2 x = (j : ℕ) → x / 2 ^ (2 * j) % 4 ≤ 2
 -- k of each parameter set.
 abbrev pub rows_of : Params → ℕ
 rows_of p = elim p [ Params.MlKem768 ↦ 3 | Params.MlKem1024 ↦ 4 ]
+
+-- The internal parameters of each parameter set (SymCrypt's INTERNAL_PARAMS_MLKEM768 and 1024).
+abbrev pub internal_params : Params → InternalParams
+internal_params p = elim p [
+    Params.MlKem768 ↦ record { params = Params.MlKem768; n_rows = 3; n_eta1 = 2; n_eta2 = 2; n_bits_of_u = 10; n_bits_of_v = 4 }
+  | Params.MlKem1024 ↦ record { params = Params.MlKem1024; n_rows = 4; n_eta1 = 2; n_eta2 = 2; n_bits_of_u = 11; n_bits_of_v = 5 }
+  ]
 
 -- The size of a ciphertext: u's n_rows polynomials with d_u bits a coefficient, and v's with d_v.
 abbrev pub ciphertext_size : InternalParams → ℕ
@@ -200,3 +223,63 @@ swap_idx n i j r c = cond (swapped_at i j r c) (c * n + r) (r * n + c)
 abbrev pub transposed_upto : ℕ → List PolyElementValue → List PolyElementValue → ℕ → ℕ → Type 0
 transposed_upto n old cur i j = (length cur ≡ n * n)
   × ((r c : ℕ) → r < n → c < n → get_or (polys cur) (r * n + c) [] ≡ get_or (polys old) (swap_idx n i j r c) [])
+
+-- ── The key, against the twin's ML-KEM (src/lib.rt) ──────────────────────────────────────
+
+-- The parameter set of a key.
+abbrev pub set_of : KeyValue → ParameterSet
+set_of key = fips_set key.params.params
+
+-- The key can encapsulate to ek, as FIPS 203's K-PKE.Encrypt (Algorithm 14) reads ek: its t̂ is
+-- ByteDecode₁₂ of ek's first 384k bytes, its matrix is Âᵀ for Â = SampleMatrix(ρ) with ρ the
+-- 32 bytes after them (row by row, entry (i, j) at i·k + j), and its hash is H(ek).
+abbrev pub ek_ready : KeyValue → List ℕ → Type 0
+ek_ready key ek =
+    (polys (take key.params.n_rows key.t) ≡ vec_ByteDecode key.params.n_rows 12 (slice ek 0 (384 * key.params.n_rows)))
+  × (matrix key.params.n_rows (take (key.params.n_rows * key.params.n_rows) key.a_transpose)
+      ≡ transpose key.params.n_rows (SampleMatrix key.params.n_rows (slice ek (384 * key.params.n_rows) 32)))
+  × (key.encaps_key_hash ≡ H ek)
+
+-- The key can decapsulate as dk does in FIPS 203's ML-KEM.Decaps_internal (Algorithm 18): it can
+-- encapsulate to dk's ek; its ŝ is ByteDecode₁₂ of dkPKE; and its hash and z are dk's h and z.
+abbrev pub dk_ready : KeyValue → List ℕ → Type 0
+dk_ready key dk =
+    ek_ready key (slice dk (384 * key.params.n_rows) (384 * key.params.n_rows + 32))
+  × (polys (take key.params.n_rows key.s) ≡ vec_ByteDecode key.params.n_rows 12 (slice dk 0 (384 * key.params.n_rows)))
+  × (key.encaps_key_hash ≡ slice dk (768 * key.params.n_rows + 32) 32)
+  × (key.private_random ≡ slice dk (768 * key.params.n_rows + 64) 32)
+
+-- The key generated from (d, z) by FIPS 203's K-PKE.KeyGen (Algorithm 13): its encoded t and ρ
+-- are ekPKE, ByteEncode₁₂ of its ŝ is dkPKE, its hash is H(ekPKE), and its z is z.
+abbrev pub generated : KeyValue → List ℕ → List ℕ → Type 0
+generated key d z =
+    (take (384 * key.params.n_rows) key.encoded_t ++ key.public_seed ≡ (K_PKE_KeyGen (set_of key) d).0)
+  × (vec_ByteEncode 12 (polys (take key.params.n_rows key.s)) ≡ (K_PKE_KeyGen (set_of key) d).1)
+  × (key.encaps_key_hash ≡ H (K_PKE_KeyGen (set_of key) d).0)
+  × (key.private_random ≡ z)
+
+-- FIPS 203 §7.2's modulus check on 384k bytes B: ByteEncode₁₂(ByteDecode₁₂(B)) = B. The twin's
+-- Encaps_KeyCheck is this check on ek's first 384k bytes.
+abbrev pub modulus_check : ParameterSet → List ℕ → Bool
+modulus_check P B = bytes_eq (vec_ByteEncode 12 (vec_ByteDecode (k P) 12 B)) B
+
+-- The decapsulation keys that this library imports. FIPS 203 §7.3 checks the hash only
+-- (Decaps_KeyCheck); like SymCrypt, the import also refuses a key whose ŝ (dk's first 384k bytes)
+-- or t̂ (the next 384k) holds a 12-bit value that is not below q: the modulus check on each.
+abbrev pub dk_accepted : ParameterSet → List ℕ → Bool
+dk_accepted P dk =
+    modulus_check P (slice dk 0 (384 * k P))
+  && (Encaps_KeyCheck P (slice dk (384 * k P) (384 * k P + 32)) && Decaps_KeyCheck P dk)
+
+-- The k polynomials SamplePolyCBD_η(PRF_η(s, N + j)), for j < k: the twin's SampleVector, in
+-- closed form (proofs/Kpke.antt, `SampleVector-closed`).
+abbrev pub cbd_vec : ℕ → ℕ → List ℕ → ℕ → List (List ℕ)
+cbd_vec n η s N = of_fn n (λ j. SamplePolyCBD η (PRF η s (N + j)))
+
+-- key_expand_public_matrix_from_public_seed's loops: entry (r, c) of the matrix, at r·n + c, is
+-- SampleNTT(ρ ‖ c ‖ r) (FIPS 203 Algorithm 13, step 6) for the rows before i, and in row i for
+-- the columns before j.
+abbrev pub matrix_done : ℕ → List ℕ → List PolyElementValue → ℕ → ℕ → Type 0
+matrix_done n ρ a i j =
+  (r c : ℕ) → r < n → c < n → ((r < i) ⊎ ((r ≡ i) × (c < j)))
+  → get_or (polys a) (r * n + c) [] ≡ SampleNTT (ρ ++ [ c ] ++ [ r ])

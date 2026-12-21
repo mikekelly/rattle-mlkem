@@ -2,6 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.mlkem.crate.given use
+    common-const_time_slices_equal_impl-given, common-const_time_slice_copy_impl-given,
+    key_expand_public_matrix_from_public_seed-given, sample_vector_cbd-given, add_sampled_vector_cbd-given,
     ntt-matrix_transpose-given, ntt-vector_set_zero-given, ntt-vector_compress_and_encode-given, ntt-vector_decode_and_decompress-given,
     ntt-vector_ntt-given, ntt-vector_intt_and_mul_r-given, ntt-vector_mul_r-given,
     common-wipe_slice-given, common-wipe_slice_u16-given, common-wipe_slice_u32-given,
@@ -24,6 +26,9 @@ from std.List use map
 from Rattle.fips203.specs.Fips203 use ByteEncode_i, ByteEncode_j, BytesToBits, SampleNTT, SamplePolyCBD, bits_count, bits_value
 from Rattle.mlkem.specs.Hash use absorbed_by, holds_by
 from Rattle.mlkem.specs.Sample use accepted, sample_loop, xof_byte
+from Rattle.mlkem.specs use cbd_vec, matrix_done
+from RattleGenerated.Prelude use Bool, cond, ltb, true, ◌↔◌
+from Rattle.fips203.specs.Fips203 use vec_add
 from RattleGenerated.Prelude use List
 from RattleGenerated.Prelude use ℕ, ◌/◌, []
 from RattleGenerated.Prelude use drop, length, take, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌-◌
@@ -275,4 +280,43 @@ abbrev pub ntt-matrix_transpose {𝓁} : ntt-matrix_transpose-given {𝓁, _}
 ntt-matrix_transpose = record {
   loop-i = λ now. transposed_upto now.n_rows now.args.pm_src.old now.pm_src.old now.i now.i;
   loop-j = λ now. transposed_upto now.n_rows now.args.pm_src.old now.pm_src.old now.i now.j;
+}
+
+-- The matrix's entries are sampled row by row (specs.matrix_done), and the slice keeps its length.
+abbrev pub key_expand_public_matrix_from_public_seed {𝓁} : key_expand_public_matrix_from_public_seed-given {𝓁, _}
+key_expand_public_matrix_from_public_seed = record {
+  loop-i = λ now. (length now.a.old ≡ now.args.n_rows * now.args.n_rows)
+    × matrix_done now.args.n_rows now.args.public_seed.now now.a.old now.i 0;
+  loop-j = λ now. (length now.a.old ≡ now.args.n_rows * now.args.n_rows)
+    × matrix_done now.args.n_rows now.args.public_seed.now now.a.old now.i now.j;
+}
+
+-- The polynomials before i are sampled; the rest are as on entry.
+abbrev pub sample_vector_cbd {𝓁} : sample_vector_cbd-given {𝓁, _}
+sample_vector_cbd = record {
+  loop-i = λ now. rows_done now.pv.old now.args.pv.old
+    (cbd_vec (length now.args.pv.old) now.args.eta now.args.s.now now.args.n0) now.i;
+}
+
+-- The polynomials before i have their sample added; the rest are as on entry.
+abbrev pub add_sampled_vector_cbd {𝓁} : add_sampled_vector_cbd-given {𝓁, _}
+add_sampled_vector_cbd = record {
+  loop-i = λ now. rows_done now.pv.old now.args.pv.old
+    (vec_add (length now.args.pv.old) (polys now.args.pv.old) (cbd_vec (length now.args.pv.old) now.args.eta now.args.s.now now.args.n0))
+    now.i;
+}
+
+-- The bytes before i: diff is zero exactly when they are equal.
+abbrev pub common-const_time_slices_equal_impl {𝓁} : common-const_time_slices_equal_impl-given {𝓁, _}
+common-const_time_slices_equal_impl = record {
+  loop-i = λ now. (now.diff < 256) × ((now.diff ≡ 0) ↔ (take now.i now.a.now ≡ take now.i now.b.now));
+}
+
+-- The bytes before i are a's where the index is below copy_size, and b's own elsewhere; the rest
+-- are as on entry.
+abbrev pub common-const_time_slice_copy_impl {𝓁} : common-const_time_slice_copy_impl-given {𝓁, _}
+common-const_time_slice_copy_impl = record {
+  loop-i = λ now. (length now.b.old ≡ length now.args.b.old)
+    × ((k : ℕ) → k < now.i → get_or now.b.old k 0 ≡ cond (ltb k now.args.copy_size) (get_or now.a.now k 0) (get_or now.args.b.old k 0))
+    × ((k : ℕ) → now.i ≤ k → get_or now.b.old k 0 ≡ get_or now.args.b.old k 0);
 }
