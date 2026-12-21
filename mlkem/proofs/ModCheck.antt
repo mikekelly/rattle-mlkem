@@ -1,0 +1,293 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ModCheck ⦃this_target : ThisTarget⦄ where
+
+-- FIPS 203's modulus check (§7.2), ByteEncode₁₂(ByteDecode₁₂(B)) = B, is the check that the
+-- d = 12 decoders make: every 12-bit value of B is below q (`modulus-check`). ByteDecode₁₂
+-- reduces each 12-bit value v mod q, and ByteEncode₁₂ writes v mod q's 12 bits back; they are
+-- v's bits exactly when v mod q = v, that is, when v < q. Proved for every k and every B of
+-- 384·k bytes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌%◌, ◌&&◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.Bits use eq_of_test_bit-eq_of_lt, test_bit
+from native.Bool use eqb-eq-true_iff
+from native.Nat use mod-lt, mod-eq_of_lt, pow-suc
+from native.List use
+    drop-drop, drop-eq-get_or-cons, drop_left, ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, length-eq-zero_iff, get_or-append, get_or-append_right,
+    get_or-drop, get_or-take, length-append, length-drop, length-take, length-take_of_le, take-add,
+    take-append-drop, take_left, take_of_length-le
+from std.List use map
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.fips202.specs.Fips202 use indices, of_fn
+from Rattle.fips203.specs.Fips203 use
+    BitsToBytes, BitsToBytes_i, ByteDecode, ByteDecode_i, ByteEncode, ByteEncode_i, ByteEncode_j, BytesToBits,
+    bits_value, bytes_eq, concat, m, vec_ByteDecode, vec_ByteEncode
+from Rattle.mlkem.crate.proofs.Encoding use
+    BDi-at, BDi-length, BEj-at, BEj-length, BitsToBytes-BytesToBits, BytesToBits-append, BytesToBits-cons,
+    BytesToBits-length, BytesToBits-nil, bits_value-congr, bytes, bytes-take
+from Rattle.mlkem.crate.proofs.VectorCodec use map-of_fn
+
+-- ── Byte arrays that bytes_eq accepts ───────────────────────────────────────────────────
+
+and-true : (p r : Bool) → (p && r) ≡ true → (p ≡ true) × (r ≡ true)
+and-true true r h = (refl, h)
+and-true false r h = absurd (grind_qf only (h))
+
+pub bytes_eq-true : (a c : List ℕ) → bytes_eq a c ≡ true → a ≡ c
+bytes_eq-true [] [] h = refl
+bytes_eq-true (x ∷ xs) (y ∷ ys) h =
+  let both = and-true (eqb x y) (bytes_eq xs ys) h in
+  ap₂ (λ u l. u ∷ l) ((eqb-eq-true_iff x y).0 both.0) (bytes_eq-true xs ys both.1)
+bytes_eq-true [] (y ∷ ys) h = absurd (grind_qf only (h))
+bytes_eq-true (x ∷ xs) [] h = absurd (grind_qf only (h))
+
+pub bytes_eq-refl : (a : List ℕ) → bytes_eq a a ≡ true
+bytes_eq-refl [] = refl
+bytes_eq-refl (x ∷ xs) =
+  let e : eqb x x ≡ true = (eqb-eq-true_iff x x).1 refl in
+  rw (e, bytes_eq-refl xs) refl
+
+pub bytes-drop : (n : ℕ) (P : List ℕ) → bytes P → bytes (drop n P)
+bytes-drop n P ok i v at =
+  let lt : i < length (drop n P) = at_bound (drop n P) i at in
+  let lt2 : n + i < length P = omega (lt, length-drop n P) in
+  let e1 : get_elem? (drop n P) i ≡ Some (get_or (drop n P) i 0) = get_elem?-eq-get_or (drop n P) 0 lt in
+  let e2 : get_elem? P (n + i) ≡ Some (get_or P (n + i) 0) = get_elem?-eq-get_or P 0 lt2 in
+  let ev : get_or P (n + i) 0 ≡ v = sym (get_or-drop n P i 0) ∙ grind_qf only (at, e1) in
+  ok (n + i) v (e2 ∙ ap Some ev)
+
+-- ── Bits and the numbers that they spell ────────────────────────────────────────────────
+
+cond-le : (x : Bool) → cond x 1 0 ≤ 1
+cond-le true = omega
+cond-le false = omega
+
+head-bit : (x : Bool) → not (eqb (cond x 1 0) 0) ≡ x
+head-bit true = refl
+head-bit false = refl
+
+pub bits_value-lt : (n off : ℕ) (L : List Bool) → bits_value n off L < 2 ^ n
+bits_value-lt zero off L = omega
+bits_value-lt (suc n) off L =
+  omega (cond-le (get_or L off false), bits_value-lt n (suc off) L, pow-suc 2 n)
+
+-- The n bits that bits_value reads, as ByteEncode_j lists them.
+pub BEj-bits_value : (n off : ℕ) (L : List Bool) → off + n ≤ length L
+  → ByteEncode_j n (bits_value n off L) ≡ take n (drop off L)
+BEj-bits_value zero off L h = refl
+BEj-bits_value (suc n) off L h =
+  let x = get_or L off false in
+  let c : ℕ = cond x 1 0 in
+  let v = bits_value n (suc off) L in
+  let cl : c ≤ 1 = cond-le x in
+  let m2 : (c + 2 * v) % 2 ≡ c = omega cl in
+  let dv : (c + 2 * v - (c + 2 * v) % 2) / 2 ≡ v = omega (cl, m2) in
+  let hd : not (eqb ((c + 2 * v) % 2) 0) ≡ x = ap (λ k. not (eqb k 0)) m2 ∙ head-bit x in
+  let tl : ByteEncode_j n ((c + 2 * v - (c + 2 * v) % 2) / 2) ≡ take n (drop (suc off) L) =
+    ap (ByteEncode_j n) dv ∙ BEj-bits_value n (suc off) L (omega h) in
+  ap₂ (λ a l. a ∷ l) hd tl ∙ ap (take (suc n)) (sym (drop-eq-get_or-cons L off false (omega h)))
+
+-- Bit j of the 12-bit value at bit 12t of b is bit 12t + j of b.
+pub test_bit-bits_value : (b : List Bool) (t j : ℕ) → j < 12 → 12 * t + 12 ≤ length b
+  → test_bit (bits_value 12 0 (drop (t * 12) b)) j ≡ get_or b (12 * t + j) false
+test_bit-bits_value b t j hj hl =
+  let D = drop (t * 12) b in
+  let ld : 12 ≤ length D = omega (length-drop (t * 12) b, hl) in
+  sym (BEj-at 12 (bits_value 12 0 D) j hj)
+    ∙ ap (λ l. get_or l j false) (BEj-bits_value 12 0 D (omega ld))
+    ∙ get_or-take 12 D j false hj
+    ∙ get_or-drop (t * 12) b j false
+    ∙ ap (λ k. get_or b k false) (let e : t * 12 + j ≡ 12 * t + j = omega in e)
+
+-- BitsToBytes, then BytesToBits, gives the bits back.
+pub BytesToBits-BitsToBytes_i : (k : ℕ) (b : List Bool) → 8 * k ≤ length b
+  → BytesToBits (BitsToBytes_i k b) ≡ take (8 * k) b
+BytesToBits-BitsToBytes_i zero b h = BytesToBits-nil
+BytesToBits-BitsToBytes_i (suc k) b h =
+  BytesToBits-cons (bits_value 8 0 b) (BitsToBytes_i k (drop 8 b))
+    ∙ ap₂ (λ x y. x ++ y) (BEj-bits_value 8 0 b (omega h))
+        (BytesToBits-BitsToBytes_i k (drop 8 b) (omega (h, length-drop 8 b)))
+    ∙ sym (take-add 8 (8 * k) b)
+    ∙ ap (λ n. take n b) (let e : 8 + 8 * k ≡ 8 * suc k = omega in e)
+
+-- ── ByteEncode₁₂'s bits ─────────────────────────────────────────────────────────────────
+
+pub BEi12-length : (n s : ℕ) (F : List ℕ) → length (ByteEncode_i n 12 s F) ≡ 12 * n
+BEi12-length zero s F = refl
+BEi12-length (suc n) s F =
+  length-append (ByteEncode_j 12 (get_or F s 0 % m 12)) (ByteEncode_i n 12 (suc s) F)
+    ∙ ap₂ (λ a c. a + c) (BEj-length 12 (get_or F s 0 % m 12)) (BEi12-length n (suc s) F)
+    ∙ omega
+
+pub BEi12-at : (n s : ℕ) (F : List ℕ) (t j : ℕ) → t < n → j < 12
+  → get_or (ByteEncode_i n 12 s F) (12 * t + j) false ≡ test_bit (get_or F (s + t) 0 % 3329) j
+BEi12-at zero s F t j ht hj = absurd (omega ht)
+BEi12-at (suc n) s F zero j ht hj =
+  let A = ByteEncode_j 12 (get_or F s 0 % m 12) in
+  get_or-append A (ByteEncode_i n 12 (suc s) F) false (12 * 0 + j) (omega (BEj-length 12 (get_or F s 0 % m 12), hj))
+    ∙ ap (λ k. get_or A k false) (let e : 12 * 0 + j ≡ j = omega in e)
+    ∙ BEj-at 12 (get_or F s 0 % m 12) j hj
+    ∙ ap (λ k. test_bit (get_or F k 0 % 3329) j) (let e : s ≡ s + 0 = omega in e)
+BEi12-at (suc n) s F (suc t) j ht hj =
+  let A = ByteEncode_j 12 (get_or F s 0 % m 12) in
+  let lA : length A ≡ 12 = BEj-length 12 (get_or F s 0 % m 12) in
+  get_or-append_right A (ByteEncode_i n 12 (suc s) F) false (12 * suc t + j) (omega lA)
+    ∙ ap (λ k. get_or (ByteEncode_i n 12 (suc s) F) k false) (let e : 12 * suc t + j - length A ≡ 12 * t + j = omega lA in e)
+    ∙ BEi12-at n (suc s) F t j (omega ht) hj
+    ∙ ap (λ k. test_bit (get_or F k 0 % 3329) j) (let e : suc s + t ≡ s + suc t = omega in e)
+
+-- ── One polynomial: 384 bytes ───────────────────────────────────────────────────────────
+
+pub poly-check : (X : List ℕ) → length X ≡ 384 → bytes X
+  → (ByteEncode 12 (ByteDecode 12 X) ≡ X)
+    ↔ ((t : ℕ) → t < 256 → bits_value 12 0 (drop (t * 12) (BytesToBits X)) < 3329)
+unfolding ByteEncode ByteDecode BitsToBytes
+poly-check X lX ok =
+  let b = BytesToBits X in
+  let lb : length b ≡ 3072 = BytesToBits-length X ∙ omega lX in
+  let F = ByteDecode_i 256 12 b in
+  let E = ByteEncode_i 256 12 0 F in
+  let lE : length E ≡ 3072 = BEi12-length 256 0 F in
+  let v = λ (t : ℕ). bits_value 12 0 (drop (t * 12) b) in
+  let Ft : (t : ℕ) → t < 256 → get_or F (0 + t) 0 % 3329 ≡ v t % 3329 =
+    λ t ht. ap (λ k. get_or F k 0 % 3329) (let e : 0 + t ≡ t = omega in e)
+      ∙ ap (λ y. y % 3329) (BDi-at 256 12 b t ht)
+      ∙ omega in
+  let bitE : (t j : ℕ) → t < 256 → j < 12 → get_or E (12 * t + j) false ≡ test_bit (v t % 3329) j =
+    λ t j ht hj. BEi12-at 256 0 F t j ht hj ∙ ap (λ y. test_bit y j) (Ft t ht) in
+  let bitb : (t j : ℕ) → t < 256 → j < 12 → get_or b (12 * t + j) false ≡ test_bit (v t) j =
+    λ t j ht hj. sym (test_bit-bits_value b t j hj (omega (ht, lb))) in
+  ( λ enc t ht.
+      let back : BytesToBits (BitsToBytes_i (length E / 8) E) ≡ b = ap BytesToBits enc in
+      let EE : E ≡ b =
+        sym (take_of_length-le E {i = 8 * (length E / 8)} (omega lE))
+          ∙ sym (BytesToBits-BitsToBytes_i (length E / 8) E (omega lE))
+          ∙ back in
+      let same : v t ≡ v t % 3329 =
+        eq_of_test_bit-eq_of_lt 12 (v t) (v t % 3329) (bits_value-lt 12 0 (drop (t * 12) b)) (omega (mod-lt (v t) {m = 3329} (omega)))
+          (λ j hj. sym (bitb t j ht hj) ∙ ap (λ l. get_or l (12 * t + j) false) (sym EE) ∙ bitE t j ht hj) in
+      omega (same, mod-lt (v t) {m = 3329} (omega))
+  , λ all.
+      let EE : E ≡ b =
+        ext_get_or false E b (lE ∙ sym lb) (λ k hk.
+          let t = k / 12 in
+          let j = k % 12 in
+          let kk : k ≡ 12 * t + j = omega in
+          let ht : t < 256 = omega (hk, lE) in
+          let hj : j < 12 = omega in
+          ap (λ x. get_or E x false) kk
+            ∙ bitE t j ht hj
+            ∙ ap (λ y. test_bit y j) (mod-eq_of_lt (all t ht))
+            ∙ sym (bitb t j ht hj)
+            ∙ ap (λ x. get_or b x false) (sym kk)) in
+      ap (λ l. BitsToBytes_i (length l / 8) l) EE ∙ BitsToBytes-BytesToBits X ok
+  )
+
+-- ── k polynomials: 384·k bytes ─────────────────────────────────────────────────────────
+
+-- The bits of the first 384 bytes of Y are the first 3072 of Y's.
+pub bits_value-take : (Y : List ℕ) (t : ℕ) → t < 256 → 384 ≤ length Y
+  → bits_value 12 0 (drop (t * 12) (BytesToBits (take 384 Y))) ≡ bits_value 12 0 (drop (t * 12) (BytesToBits Y))
+bits_value-take Y t ht hl =
+  let A = BytesToBits (take 384 Y) in
+  let lA : length A ≡ 3072 = BytesToBits-length (take 384 Y) ∙ ap (λ x. 8 * x) (length-take_of_le 384 Y hl) in
+  let split : BytesToBits Y ≡ A ++ BytesToBits (drop 384 Y) =
+    ap BytesToBits (sym (take-append-drop 384 Y)) ∙ BytesToBits-append (take 384 Y) (drop 384 Y) in
+  bits_value-congr 12 0 (drop (t * 12) A) (drop (t * 12) (BytesToBits Y)) (λ j hj.
+    get_or-drop (t * 12) A (0 + j) false
+      ∙ sym (get_or-append A (BytesToBits (drop 384 Y)) false (t * 12 + (0 + j)) (omega (lA, ht, hj)))
+      ∙ ap (λ l. get_or l (t * 12 + (0 + j)) false) (sym split)
+      ∙ sym (get_or-drop (t * 12) (BytesToBits Y) (0 + j) false))
+
+map-ext-ind : (f g : ℕ → List ℕ) (l : List ℕ) → ((i : ℕ) → f i ≡ g i) → map f l ≡ map g l
+map-ext-ind f g [] h = refl
+map-ext-ind f g (x ∷ l) h = ap₂ (λ a r. a ∷ r) (h x) (map-ext-ind f g l h)
+
+map-indices-suc : (f : ℕ → List ℕ) (k n : ℕ) → map f (indices (suc k) n) ≡ map (λ i. f (suc i)) (indices k n)
+map-indices-suc f k zero = refl
+map-indices-suc f k (suc n) = ap (λ l. f (suc k) ∷ l) (map-indices-suc f (suc k) n)
+
+-- The blocks, each decoded and encoded again.
+abbrev blocks : ℕ → List ℕ → List ℕ
+blocks n B = concat (of_fn n (λ i. ByteEncode 12 (ByteDecode 12 (take 384 (drop (384 * i) B)))))
+
+blocks-suc : (n : ℕ) (B : List ℕ)
+  → blocks (suc n) B ≡ ByteEncode 12 (ByteDecode 12 (take 384 B)) ++ blocks n (drop 384 B)
+blocks-suc n B =
+  let G = λ (i : ℕ). ByteEncode 12 (ByteDecode 12 (take 384 (drop (384 * i) B))) in
+  let H = λ (i : ℕ). ByteEncode 12 (ByteDecode 12 (take 384 (drop (384 * i) (drop 384 B)))) in
+  let shift : (i : ℕ) → G (suc i) ≡ H i =
+    λ i. ap (λ l. ByteEncode 12 (ByteDecode 12 (take 384 l)))
+      (ap (λ k. drop k B) (let e : 384 * suc i ≡ 384 + 384 * i = omega in e) ∙ sym (drop-drop (384 * i) 384 B)) in
+  ap (λ l. G 0 ++ concat l) (map-indices-suc G 0 n ∙ map-ext-ind (λ i. G (suc i)) H (indices 0 n) shift)
+
+BitsToBytes_i-length : (k : ℕ) (b : List Bool) → length (BitsToBytes_i k b) ≡ k
+BitsToBytes_i-length zero b = refl
+BitsToBytes_i-length (suc k) b = ap suc (BitsToBytes_i-length k (drop 8 b))
+
+pub ByteEncode12-length : (F : List ℕ) → length (ByteEncode 12 F) ≡ 384
+unfolding ByteEncode BitsToBytes
+ByteEncode12-length F =
+  let E = ByteEncode_i 256 12 0 F in
+  BitsToBytes_i-length (length E / 8) E ∙ ap (λ x. x / 8) (BEi12-length 256 0 F)
+
+-- Equal lists with equal first parts have equal rests.
+split-eq : (A C X R : List ℕ) → length A ≡ length X → A ++ C ≡ X ++ R → (A ≡ X) × (C ≡ R)
+split-eq A C X R l e =
+  ( sym (take_left A C) ∙ ap (take (length A)) e ∙ ap (λ k. take k (X ++ R)) l ∙ take_left X R
+  , sym (drop_left A C) ∙ ap (drop (length A)) e ∙ ap (λ k. drop k (X ++ R)) l ∙ drop_left X R
+  )
+
+drop-shift : (B : List ℕ) (i : ℕ) → drop (suc i * 384) B ≡ drop (i * 384) (drop 384 B)
+drop-shift B i = ap (λ k. drop k B) (let e : suc i * 384 ≡ 384 + i * 384 = omega in e) ∙ sym (drop-drop (i * 384) 384 B)
+
+blocks-ok : (n : ℕ) (B : List ℕ) → length B ≡ 384 * n → bytes B
+  → (blocks n B ≡ B)
+    ↔ ((i : ℕ) → i < n → (t : ℕ) → t < 256 → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329)
+blocks-ok zero B lB ok =
+  ( λ e i hi t ht. absurd (omega hi)
+  , λ all. let nil : [] ≡ B = sym ((length-eq-zero_iff B).0 (omega lB)) in nil
+  )
+blocks-ok (suc n) B lB ok =
+  let X = take 384 B in
+  let R = drop 384 B in
+  let lX : length X ≡ 384 = length-take_of_le 384 B (omega lB) in
+  let lR : length R ≡ 384 * n = length-drop 384 B ∙ omega lB in
+  let EX = ByteEncode 12 (ByteDecode 12 X) in
+  let pc = poly-check X lX (bytes-take 384 B ok) in
+  let ih = blocks-ok n R lR (bytes-drop 384 B ok) in
+  let bvX : (t : ℕ) → t < 256
+      → bits_value 12 0 (drop (t * 12) (BytesToBits X)) ≡ bits_value 12 0 (drop (t * 12) (BytesToBits (drop (0 * 384) B))) =
+    λ t ht. bits_value-take B t ht (omega lB) in
+  ( λ eq i hi t ht.
+      let parts = split-eq EX (blocks n R) X R (ByteEncode12-length (ByteDecode 12 X) ∙ sym lX)
+        (sym (blocks-suc n B) ∙ eq ∙ sym (take-append-drop 384 B)) in
+      let cases : (i ≡ 0) ⊎ ((i' : ℕ) × (i ≡ suc i')) = elim i as (λ k. (k ≡ 0) ⊎ ((i' : ℕ) × (k ≡ suc i'))) [ zero ↦ inl refl | suc i' ↦ inr (i', refl) ] in
+      elim cases [
+        inl z ↦ subst (λ k. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (k * 384) B))) < 3329) (sym z)
+                  (subst (λ y. y < 3329) (bvX t ht) (pc.0 parts.0 t ht))
+      | inr w ↦ subst (λ k. bits_value 12 0 (drop (t * 12) (BytesToBits (drop (k * 384) B))) < 3329) (sym w.1)
+                  (subst (λ l. bits_value 12 0 (drop (t * 12) (BytesToBits l)) < 3329) (sym (drop-shift B w.0))
+                    (ih.0 parts.1 w.0 (omega (hi, w.1)) t ht))
+      ]
+  , λ all.
+      let first : EX ≡ X = pc.1 (λ t ht. subst (λ y. y < 3329) (sym (bvX t ht)) (all 0 (omega) t ht)) in
+      let rest : blocks n R ≡ R = ih.1 (λ i hi t ht.
+        subst (λ l. bits_value 12 0 (drop (t * 12) (BytesToBits l)) < 3329) (drop-shift B i) (all (suc i) (omega hi) t ht)) in
+      blocks-suc n B ∙ ap₂ (λ a c. a ++ c) first rest ∙ take-append-drop 384 B
+  )
+
+-- FIPS 203 §7.2's modulus check on 384·k bytes passes exactly when every 12-bit value is below q.
+pub modulus-check : (n : ℕ) (B : List ℕ) → length B ≡ 384 * n → bytes B
+  → (bytes_eq (vec_ByteEncode 12 (vec_ByteDecode n 12 B)) B ≡ true)
+    ↔ ((i : ℕ) → i < n → (t : ℕ) → t < 256 → bits_value 12 0 (drop (t * 12) (BytesToBits (drop (i * 384) B))) < 3329)
+modulus-check n B lB ok =
+  let V : vec_ByteEncode 12 (vec_ByteDecode n 12 B) ≡ blocks n B =
+    ap concat (map-of_fn n (ByteEncode 12) (λ i. ByteDecode 12 (take 384 (drop (384 * i) B)))) in
+  let bo = blocks-ok n B lB ok in
+  ( λ h. bo.0 (sym V ∙ bytes_eq-true (vec_ByteEncode 12 (vec_ByteDecode n 12 B)) B h)
+  , λ all. ap (λ l. bytes_eq l B) (V ∙ bo.1 all) ∙ bytes_eq-refl B
+  )

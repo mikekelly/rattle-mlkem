@@ -24,6 +24,7 @@ pub mod Ntt
 pub mod Hash
 pub mod Xof
 pub mod Sample
+pub mod ModCheck
 
 pub ruleset default_tactic = (with_elements, bit_laws, reduced-set, reduced-replicate, zero_below-set, all_zero-of-zero_below,
   acc_le-set0, acc_le-zero, acc_le-of-all_zero, reduced_below-zero, reduced_below-keep, reduced_below-take,
