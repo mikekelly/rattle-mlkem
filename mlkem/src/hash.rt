@@ -1,6 +1,6 @@
 // Ported from SymCrypt, SymCRust/src/mlkem/hash.rs (feature/verifiedcrypto, c2e575a).
 // Copyright (c) Microsoft Corporation. Licensed under the MIT license.
-// Modified for Rattle, 2026-12-20: see docs/PORTING.md.
+// Modified for Rattle, 2026-12-20 and 2026-12-21: see docs/PORTING.md.
 
 //
 // hash.rs   Wrapper around Keccak for sharing ML-KEM Keccak states
@@ -13,8 +13,17 @@
 // Note (Rattle): rattle-sha3's `KeccakState` keeps `init` crate-private and has no `Clone`, so
 // `init` here makes a new state with the algorithm's constructor, and the callers that clone a
 // state absorb its input again instead (see docs/PORTING.md).
+//
+// Note (Rattle): the contracts state what the state holds in the terms of rattle-sha3's sponge
+// contracts (`specs.absorbed_by`, `specs.holds_by`, `specs.stream`: mlkem/specs/Hash.antt). The
+// functions after the impl, `hash_g`, `hash_h`, `hash_j`, `prf` and `xof_absorb`, are the steps
+// that SymCrypt's mlkem.rs writes out at each use of G, H, J, PRF and the XOF, gathered here so
+// that each has one contract against the FIPS 203 twin (FIPS 203 §4.1).
 
 use sha3::KeccakState;
+
+ghost { use Rattle.fips203.specs.Fips203 as fips };
+ghost { use Rattle.fips202.specs.Fips202 as fips202 };
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum MlKemHashAlg {
@@ -59,6 +68,7 @@ impl MlKemHashState {
     pub(crate) fn init(&mut self)
         requires { self.old.alg ≢ types.hash-MlKemHashAlg.None }
         ensures { self.new.alg ≡ self.old.alg }
+        ensures absorbed { specs.absorbed_by self.new [] }
     {
         // SymCrypt: self.state.init(self.get_block_size(), self.get_padding_value()), where
         // get_block_size and get_padding_value panic on an invalid hash algorithm.
@@ -73,6 +83,7 @@ impl MlKemHashState {
 
     pub(crate) fn append(&mut self, data: &[u8])
         ensures { self.new.alg ≡ self.old.alg }
+        ensures absorbs { (m : List ℕ) → specs.absorbed_by self.old m → specs.absorbed_by self.new (m ++ data.now) }
     {
         self.state.append(data);
     }
@@ -83,6 +94,9 @@ impl MlKemHashState {
         requires { self.old.alg ≢ types.hash-MlKemHashAlg.None }
         requires { length output.old ≡ specs.result_size self.old.alg }
         ensures { self.new.alg ≡ self.old.alg }
+        ensures digest {
+            (m : List ℕ) → specs.absorbed_by self.old m → output.new ≡ specs.stream self.old.alg m (length output.old)
+        }
     {
         self.state.extract(output, true);
     }
@@ -90,7 +104,77 @@ impl MlKemHashState {
     pub(crate) fn extract(&mut self, output: &mut [u8], wipe: bool)
         requires { (self.old.alg ≡ types.hash-MlKemHashAlg.Shake128) ⊎ (self.old.alg ≡ types.hash-MlKemHashAlg.Shake256) }
         ensures { self.new.alg ≡ self.old.alg }
+        ensures output {
+            (m : List ℕ) (j : ℕ) → specs.holds_by self.old m j
+            → output.new ≡ drop j (specs.stream self.old.alg m (j + length output.old))
+        }
+        ensures squeezed {
+            (m : List ℕ) (j : ℕ) → specs.holds_by self.old m j → wipe ≡ false
+            → specs.holds_by self.new m (j + length output.old)
+        }
     {
         self.state.extract(output, wipe);
     }
+}
+
+/// G(a ‖ b) = SHA3-512(a ‖ b) (FIPS 203 §4.1), all 64 bytes: G's two halves are its first and
+/// last 32.
+pub(crate) fn hash_g(st: &mut MlKemHashState, a: &[u8], b: &[u8], out: &mut [u8])
+    requires { length out.old ≡ 64 }
+    ensures { out.new ≡ fips202.sha3_512 (a.now ++ b.now) }
+{
+    st.set_alg(MlKemHashAlg::Sha3_512);
+    st.init();
+    st.append(a);
+    st.append(b);
+    st.result(out);
+}
+
+/// H(a ‖ b) = SHA3-256(a ‖ b) (FIPS 203 §4.1).
+pub(crate) fn hash_h(st: &mut MlKemHashState, a: &[u8], b: &[u8], out: &mut [u8])
+    requires { length out.old ≡ 32 }
+    ensures { out.new ≡ fips.H (a.now ++ b.now) }
+{
+    st.set_alg(MlKemHashAlg::Sha3_256);
+    st.init();
+    st.append(a);
+    st.append(b);
+    st.result(out);
+}
+
+/// J(a ‖ b) = SHAKE256(a ‖ b, 8 · 32) (FIPS 203 §4.1).
+pub(crate) fn hash_j(st: &mut MlKemHashState, a: &[u8], b: &[u8], out: &mut [u8])
+    requires { length out.old ≡ 32 }
+    ensures { out.new ≡ fips.J (a.now ++ b.now) }
+{
+    st.set_alg(MlKemHashAlg::Shake256);
+    st.init();
+    st.append(a);
+    st.append(b);
+    st.extract(out, false);
+}
+
+/// PRF_η(s, n) = SHAKE256(s ‖ n, 8 · 64η) (FIPS 203 §4.1), for the η with 64η = out.len().
+pub(crate) fn prf(st: &mut MlKemHashState, s: &[u8], n: u8, out: &mut [u8])
+    ensures { out.new ≡ fips202.shake256 (s.now ++ [ n ]) (length out.old) }
+{
+    let index = [n];
+    st.set_alg(MlKemHashAlg::Shake256);
+    st.init();
+    st.append(s);
+    st.append(&index);
+    st.extract(out, false);
+}
+
+/// The XOF of FIPS 203's Algorithm 7, steps 1 and 2: SHAKE128, having absorbed ρ ‖ j ‖ i, with
+/// nothing squeezed yet.
+pub(crate) fn xof_absorb(st: &mut MlKemHashState, rho: &[u8], j: u8, i: u8)
+    ensures { st.new.alg ≡ types.hash-MlKemHashAlg.Shake128 }
+    ensures absorbed { specs.absorbed_by st.new (rho.now ++ [ j, i ]) }
+{
+    let coordinates = [j, i];
+    st.set_alg(MlKemHashAlg::Shake128);
+    st.init();
+    st.append(rho);
+    st.append(&coordinates);
 }

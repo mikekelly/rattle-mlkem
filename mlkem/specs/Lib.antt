@@ -13,6 +13,9 @@ from std.List use map
 from Rattle.fips202.specs.Fips202 use of_fn
 from Rattle.mlkem.types use key-InternalParams as InternalParams, hash-MlKemHashAlg as MlKemHashAlg, key-Params as Params
 
+pub mod Hash
+pub from Hash use *
+
 -- The constants of SymCrypt's ntt.rs, as numbers.
 abbrev pub Q : ℕ
 Q = 3329

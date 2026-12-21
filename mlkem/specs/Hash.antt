@@ -1,0 +1,51 @@
+-- What an MlKemHashState (src/hash.rt) holds, in the terms of rattle-sha3's sponge contracts
+-- (sha3/specs/State.antt and sha3/specs/Sponge.antt at the pinned commit): the KeccakState has
+-- the rate and padding byte of the state's algorithm, and has absorbed a message (and perhaps
+-- given the first j bytes of its output). `stream a m n` is the first n bytes of that output,
+-- which rattle-sha3's specs/Lemmas/Output.antt proves to be FIPS 202's: SHA3-256 and SHA3-512
+-- for n = 32 and 64, and SHAKE128 and SHAKE256 for any n.
+
+from Prim.Native.Nat use ℕ
+from std.Path use ◌≡◌
+from std.List use List
+from Rattle.mlkem.types use hash-MlKemHashAlg as MlKemHashAlg, hash-MlKemHashState as MlKemHashState
+from Rattle.sha3.specs.State use Absorbed, Holds
+from Rattle.sha3.specs.Sponge use output
+
+-- The rate in bytes of each algorithm (FIPS 202 §6.1 and §6.2: 1600 − c bits), as rattle-sha3's
+-- constructors set it.
+abbrev pub rate_of : MlKemHashAlg → ℕ
+rate_of a = elim a [
+    MlKemHashAlg.None ↦ 0
+  | MlKemHashAlg.Shake128 ↦ 168
+  | MlKemHashAlg.Shake256 ↦ 136
+  | MlKemHashAlg.Sha3_256 ↦ 136
+  | MlKemHashAlg.Sha3_512 ↦ 72
+  ]
+
+-- The padding byte of each algorithm: 0x1f for SHAKE (domain bits 1111) and 0x06 for SHA-3
+-- (domain bits 01).
+abbrev pub pad_of : MlKemHashAlg → ℕ
+pad_of a = elim a [
+    MlKemHashAlg.None ↦ 0
+  | MlKemHashAlg.Shake128 ↦ 31
+  | MlKemHashAlg.Shake256 ↦ 31
+  | MlKemHashAlg.Sha3_256 ↦ 6
+  | MlKemHashAlg.Sha3_512 ↦ 6
+  ]
+
+-- The state's KeccakState runs the state's algorithm.
+abbrev pub sponge_of : MlKemHashState → Type 0
+sponge_of h = (h.state.input_block_size ≡ rate_of h.alg) × (h.state.padding_value ≡ pad_of h.alg)
+
+-- The state has absorbed the message m, and not yet padded it.
+unfoldable pub absorbed_by : MlKemHashState → List ℕ → Type 0
+absorbed_by h m = sponge_of h × Absorbed h.state m
+
+-- The state has absorbed m and given the first j bytes of its output (none while absorbing).
+unfoldable pub holds_by : MlKemHashState → List ℕ → ℕ → Type 0
+holds_by h m j = sponge_of h × Holds h.state m j
+
+-- The first n bytes of the algorithm's output on the message m.
+unfoldable pub stream : MlKemHashAlg → List ℕ → ℕ → List ℕ
+stream a m n = output (rate_of a) (pad_of a) m n

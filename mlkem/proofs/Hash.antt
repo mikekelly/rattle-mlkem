@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hash ⦃this_target : ThisTarget⦄ where
+
+-- Answers for src/hash.rt: G, H, J and the PRF of FIPS 203 §4.1 from rattle-sha3's sponge
+-- contracts. A state that has run init and appended a and then b has absorbed a ++ b, and its
+-- output is rattle-sha3's `output` at the algorithm's rate and padding byte, which
+-- sha3/specs/Lemmas/Output.antt equates with FIPS 202's SHA3-256, SHA3-512 and SHAKE256.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌,
+    ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+from Rattle.sha3.specs.Sponge use output
+from Rattle.sha3.specs.Lemmas.Output use output-sha3_256, output-sha3_512, output-shake256
+from Rattle.fips203.specs.Fips203 use H, J
+from Rattle.mlkem.specs.Hash use absorbed_by, holds_by, pad_of, rate_of, stream
+from Rattle.sha3.specs.State use Absorbed
+from Rattle.sha3.types use sponge-KeccakState
+from Rattle.mlkem.types use hash-MlKemHashState
+from Rattle.mlkem.crate.needs use
+    hash-impl-MlKemHashState-init-returns-clause-absorbed-goal,
+    hash-impl-MlKemHashState-append-returns-clause-absorbs-goal,
+    hash-impl-MlKemHashState-extract-returns-clause-output-goal,
+    hash-impl-MlKemHashState-extract-returns-clause-squeezed-goal,
+    hash-impl-MlKemHashState-result-returns-clause-digest-goal, hash-hash_g-returns-goal,
+    hash-hash_h-returns-goal, hash-hash_j-returns-goal, hash-prf-returns-goal
+
+-- A state whose KeccakState is a fresh one of its algorithm has absorbed nothing.
+init-case : (h : hash-MlKemHashState) (st : sponge-KeccakState) → h.state ≡ st → Absorbed st []
+  → (st.input_block_size ≡ rate_of h.alg) × (st.padding_value ≡ pad_of h.alg) → absorbed_by h []
+unfolding absorbed_by
+init-case h st e ab sp =
+  ((ap (λ x. x.input_block_size) e ∙ sp.0, ap (λ x. x.padding_value) e ∙ sp.1), subst (λ x. Absorbed x []) (sym e) ab)
+
+pub hash-impl-MlKemHashState-init-returns-clause-absorbed {𝓁} :
+  hash-impl-MlKemHashState-init-returns-clause-absorbed-goal {𝓁}
+hash-impl-MlKemHashState-init-returns-clause-absorbed known =
+  let h = known.args.self.new in
+  let e : h.state ≡ known.match-alg.self-state = ap (λ x. x.state) known.end-self in
+  let ea : h.alg ≡ known.args.self.old.alg = ap (λ x. x.alg) known.end-self in
+  elim known.match-alg.branch [
+    inl w ↦
+      init-case h w.shake128-state.result (e ∙ w.self-state-is) w.shake128-state.ensures.value
+        ( w.shake128-state.ensures.variant.0 ∙ ap rate_of (sym (ea ∙ w.in-Shake128.is))
+        , w.shake128-state.ensures.variant.1 ∙ ap pad_of (sym (ea ∙ w.in-Shake128.is)))
+  | inr r1 ↦ elim r1 [
+      inl w ↦
+        init-case h w.shake256-state.result (e ∙ w.self-state-is) w.shake256-state.ensures.value
+          ( w.shake256-state.ensures.variant.0 ∙ ap rate_of (sym (ea ∙ w.in-Shake256.is))
+          , w.shake256-state.ensures.variant.1 ∙ ap pad_of (sym (ea ∙ w.in-Shake256.is)))
+    | inr r2 ↦ elim r2 [
+        inl w ↦
+          init-case h w.sha3_256-state.result (e ∙ w.self-state-is) w.sha3_256-state.ensures.value
+            ( w.sha3_256-state.ensures.variant.0 ∙ ap rate_of (sym (ea ∙ w.in-Sha3_256.is))
+            , w.sha3_256-state.ensures.variant.1 ∙ ap pad_of (sym (ea ∙ w.in-Sha3_256.is)))
+      | inr w ↦
+          init-case h w.sha3_512-state.result (e ∙ w.self-state-is) w.sha3_512-state.ensures.value
+            ( w.sha3_512-state.ensures.variant.0 ∙ ap rate_of (sym (ea ∙ w.in-Sha3_512.is))
+            , w.sha3_512-state.ensures.variant.1 ∙ ap pad_of (sym (ea ∙ w.in-Sha3_512.is)))
+      ]
+    ]
+  ]
+
+pub hash-impl-MlKemHashState-append-returns-clause-absorbs {𝓁} :
+  hash-impl-MlKemHashState-append-returns-clause-absorbs-goal {𝓁}
+unfolding absorbed_by
+hash-impl-MlKemHashState-append-returns-clause-absorbs known m ab =
+  subst (λ h. absorbed_by h (m ++ known.args.data.now)) (sym known.end-self)
+    ( (known.append.ensures.kept.0 ∙ ab.0.0, known.append.ensures.kept.1 ∙ ab.0.1)
+    , known.append.ensures.absorbs m ab.1 )
+
+pub hash-impl-MlKemHashState-extract-returns-clause-output {𝓁} :
+  hash-impl-MlKemHashState-extract-returns-clause-output-goal {𝓁}
+unfolding holds_by stream
+hash-impl-MlKemHashState-extract-returns-clause-output known m j h =
+  let n = length known.args.output.old in
+  known.end-output
+    ∙ known.extract.ensures.output m j h.1
+    ∙ ap₂ (λ r p. drop j (output r p m (j + n))) h.0.0 h.0.1
+
+pub hash-impl-MlKemHashState-extract-returns-clause-squeezed {𝓁} :
+  hash-impl-MlKemHashState-extract-returns-clause-squeezed-goal {𝓁}
+unfolding holds_by
+hash-impl-MlKemHashState-extract-returns-clause-squeezed known m j h w =
+  subst (λ x. holds_by x m (j + length known.args.output.old)) (sym known.end-self)
+    ( (known.extract.ensures.kept.0 ∙ h.0.0, known.extract.ensures.kept.1 ∙ h.0.1)
+    , inr (known.extract.ensures.squeezed m j h.1 w) )
+
+pub hash-impl-MlKemHashState-result-returns-clause-digest {𝓁} :
+  hash-impl-MlKemHashState-result-returns-clause-digest-goal {𝓁}
+unfolding absorbed_by holds_by stream
+hash-impl-MlKemHashState-result-returns-clause-digest known m ab =
+  let n = length known.args.output.old in
+  let alg = known.args.self.old.alg in
+  known.end-output
+    ∙ known.extract.ensures.output m 0 (inl (ab.1, refl))
+    ∙ ap₂ (λ r p. output r p m (0 + n)) ab.0.0 ab.0.1
+    ∙ ap (λ c. output (rate_of alg) (pad_of alg) m c) (let e : 0 + n ≡ n = omega in e)
+
+pub hash-hash_g-returns {𝓁} : hash-hash_g-returns-goal {𝓁}
+unfolding absorbed_by holds_by stream
+hash-hash_g-returns known =
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let ab = known.append-2.ensures.absorbs a (known.append.ensures.absorbs [] known.init.ensures.absorbed) in
+  let alg = known.append-2.ensures.value ∙ known.append.ensures.value ∙ known.init.ensures.value ∙ known.set_alg.ensures.value in
+  known.end-out
+    ∙ known.result.ensures.digest (a ++ b) ab
+    ∙ ap (λ x. output (rate_of x) (pad_of x) (a ++ b) (length known.args.out.old)) alg
+    ∙ ap (λ c. output 72 6 (a ++ b) c) known.requires
+    ∙ output-sha3_512 (a ++ b)
+
+pub hash-hash_h-returns {𝓁} : hash-hash_h-returns-goal {𝓁}
+unfolding H absorbed_by holds_by stream
+hash-hash_h-returns known =
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let ab = known.append-2.ensures.absorbs a (known.append.ensures.absorbs [] known.init.ensures.absorbed) in
+  let alg = known.append-2.ensures.value ∙ known.append.ensures.value ∙ known.init.ensures.value ∙ known.set_alg.ensures.value in
+  known.end-out
+    ∙ known.result.ensures.digest (a ++ b) ab
+    ∙ ap (λ x. output (rate_of x) (pad_of x) (a ++ b) (length known.args.out.old)) alg
+    ∙ ap (λ c. output 136 6 (a ++ b) c) known.requires
+    ∙ output-sha3_256 (a ++ b)
+
+pub hash-hash_j-returns {𝓁} : hash-hash_j-returns-goal {𝓁}
+unfolding J absorbed_by holds_by stream
+hash-hash_j-returns known =
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let ab = known.append-2.ensures.absorbs a (known.append.ensures.absorbs [] known.init.ensures.absorbed) in
+  let alg = known.append-2.ensures.value ∙ known.append.ensures.value ∙ known.init.ensures.value ∙ known.set_alg.ensures.value in
+  known.end-out
+    ∙ known.extract.ensures.output (a ++ b) 0 (ab.0, inl (ab.1, refl))
+    ∙ ap (λ x. output (rate_of x) (pad_of x) (a ++ b) (0 + length known.args.out.old)) alg
+    ∙ ap (λ c. output 136 31 (a ++ b) c) (let e : 0 + length known.args.out.old ≡ 32 = omega known.requires in e)
+    ∙ output-shake256 (a ++ b) 32
+
+pub hash-prf-returns {𝓁} : hash-prf-returns-goal {𝓁}
+unfolding absorbed_by holds_by stream
+hash-prf-returns known =
+  let s = known.args.s.now in
+  let n = known.args.n in
+  let ab = known.append-2.ensures.absorbs s (known.append.ensures.absorbs [] known.init.ensures.absorbed) in
+  let alg = known.append-2.ensures.value ∙ known.append.ensures.value ∙ known.init.ensures.value ∙ known.set_alg.ensures.value in
+  known.end-out
+    ∙ known.extract.ensures.output (s ++ [ n ]) 0 (ab.0, inl (ab.1, refl))
+    ∙ ap (λ x. output (rate_of x) (pad_of x) (s ++ [ n ]) (0 + length known.args.out.old)) alg
+    ∙ ap (λ c. output 136 31 (s ++ [ n ]) c) (let e : 0 + length known.args.out.old ≡ length known.args.out.old = omega in e)
+    ∙ output-shake256 (s ++ [ n ]) (length known.args.out.old)
